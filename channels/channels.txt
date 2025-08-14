@@ -1,0 +1,1 @@
+# alias,channel_id`nmain,UCxxxxxxxxxxxxxxxxxx`nbackup,UCyyyyyyyyyyyyyyyyy

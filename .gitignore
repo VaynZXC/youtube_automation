@@ -1,0 +1,58 @@
+# OS/IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.cache/
+
+# Environments
+.env
+.env.*
+.venv/
+venv/
+env/
+ENV/
+myenv/
+
+# Build artifacts
+build/
+dist/
+*.egg-info/
+wheels/
+
+# Project outputs & large assets
+final/
+Library/
+.cache/huggingface/
+
+# Secrets
+channels/tokens/
+channels/oauth_client.json
+
+# Media & large binaries
+assets/videos/
+assets/effects/
+assets/audio/voices/
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.wav
+*.flac
+*.ogg
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.dll
+*.lib
+*.obj
+*.pdb
+
