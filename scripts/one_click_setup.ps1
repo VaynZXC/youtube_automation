@@ -42,6 +42,23 @@ function Resolve-Exe($name) {
     return $null
 }
 
+function Install-PythonFromWeb {
+    param([string]$Version = '3.11.9')
+    try {
+        Write-Info ("Downloading Python {0} installer …" -f $Version)
+        try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+        $url = "https://www.python.org/ftp/python/$Version/python-$Version-amd64.exe"
+        $tmp = Join-Path $env:TEMP ("python-" + $Version + "-amd64.exe")
+        Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -ErrorAction Stop
+        Write-Info 'Installing Python (per-user, adds PATH)…'
+        $args = '/quiet InstallAllUsers=0 PrependPath=1 Include_pip=1 Include_test=0 SimpleInstall=1'
+        Start-Process -FilePath $tmp -ArgumentList $args -Wait
+        try { Remove-Item $tmp -Force -ErrorAction SilentlyContinue } catch {}
+    } catch {
+        Write-Warn ('Python web install failed: {0}' -f $_)
+    }
+}
+
 function Ensure-FFmpeg {
     $ff = Resolve-Exe "ffmpeg.exe"
     if ($ff) {
@@ -169,12 +186,31 @@ if (-not (Test-Path $python)) {
     Write-Warn 'myenv not found - creating .venv and installing dependencies'
     $py = Resolve-Exe "py.exe"
     if (-not $py) {
-        Write-Info 'Installing Python 3.11'
-        Ensure-Package -id "Python.Python.3.11" -name "Python 3.11"
+        if ($script:HAS_WINGET) {
+            Write-Info 'Installing Python 3.11 via winget'
+            Ensure-Package -id "Python.Python.3.11" -name "Python 3.11"
+            $py = Resolve-Exe "py.exe"
+        }
+    }
+    if (-not $py) {
+        Install-PythonFromWeb -Version '3.11.9'
         $py = Resolve-Exe "py.exe"
     }
-    & $py -3.11 -m venv .venv | Out-Null
+    if (-not $py) {
+        Write-Err 'No suitable Python runtime found. Install Python 3.11 manually from https://www.python.org/downloads/ and rerun.'
+        throw 'python-missing'
+    }
+    try {
+        & $py -3.11 -m venv .venv | Out-Null
+    } catch {
+        # Fallback to default python if -3.11 selector unsupported
+        & $py -m venv .venv | Out-Null
+    }
     $python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+    if (-not (Test-Path $python)) {
+        Write-Err ("Virtualenv python not found: {0}" -f $python)
+        throw 'venv-missing'
+    }
     & $python -m pip install -U pip | Out-Null
     if (Test-Path 'requirements.txt') {
         & $python -m pip install -r requirements.txt | Out-Null
