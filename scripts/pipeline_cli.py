@@ -49,6 +49,24 @@ def main() -> int:
     print("=== Async Video Pipeline ===")
     print(f"started: {datetime.now().isoformat(timespec='seconds')}")
     story_path, audio_path, video_path = asyncio.run(run_pipeline(cfg))
+    # Optional: generate thumbnail via Leonardo if token provided
+    leonardo_key = os.getenv("LEONARDO_API_KEY")
+    if leonardo_key:
+        try:
+            import subprocess
+            project_dir = os.path.dirname(story_path)
+            cmd = [
+                os.fspath(sys.executable),
+                os.path.join(PROJECT_ROOT, "scripts", "make_thumbnail_leonardo.py"),
+                "--project", project_dir,
+                "--api-key", leonardo_key,
+                "--width", "1280",
+                "--height", "720",
+                "--preset", "CINEMATIC",
+            ]
+            subprocess.run(cmd, check=True)
+        except Exception:
+            pass
     print("All done.")
     print(f"story: {story_path}")
     print(f"audio: {audio_path}")

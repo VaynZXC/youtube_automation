@@ -93,7 +93,7 @@ def needs_tts(project_dir: str) -> bool:
     return _is_audio_suspicious(audio_path, expected_words=max(0, tw))
 
 
-def synth_tts(tts, text: str, voice_path: str, language: str, silence_ms: int = 200):
+def synth_tts(tts, text: str, voice_path: str | None, language: str, silence_ms: int = 200, speaker_name: str | None = None):
     return synthesize_chunks(
         tts=tts,
         chunks=[text],
@@ -101,35 +101,115 @@ def synth_tts(tts, text: str, voice_path: str, language: str, silence_ms: int = 
         speaker_wav=voice_path,
         silence_ms=silence_ms,
         segments_dir=None,
-        speaker=None,
+        speaker=speaker_name,
     )
 
 
 def _prefer_wav_voice(voice_path: str | None) -> str | None:
-    """Return a valid .wav voice path; ignore non-wav even if provided.
+    """Return given path if exists; prefer WAV if both exist for the same stem.
 
-    XTTS is most reliable with WAV conditioning. If the provided path is not
-    a .wav or missing, pick the first available .wav from assets/audio/voices.
+    Avoid hardcoding female1 fallback. If the provided path is missing or invalid,
+    try to pick the first available WAV from voices directory; otherwise any audio.
     """
     try:
-        if voice_path and os.path.isfile(voice_path) and voice_path.lower().endswith(".wav"):
+        # Normalize relative paths against project root
+        if voice_path and not os.path.isabs(voice_path):
+            cand = os.path.join(PROJECT_ROOT, voice_path)
+            if os.path.isfile(cand):
+                voice_path = cand
+        if voice_path and os.path.isfile(voice_path):
+            # If mp3 provided but corresponding wav with same stem exists, prefer wav
+            if voice_path.lower().endswith(".mp3"):
+                stem, _ = os.path.splitext(voice_path)
+                alt_wav = stem + ".wav"
+                if os.path.isfile(alt_wav):
+                    return alt_wav
             return voice_path
         voices_dir = os.path.join(PROJECT_ROOT, "assets", "audio", "voices")
-        # Prefer specific known voices
-        preferred = [
-            os.path.join(voices_dir, "female1.wav"),
-            os.path.join(voices_dir, "male1.wav"),
+        wavs = [os.path.join(voices_dir, nm) for nm in sorted(os.listdir(voices_dir)) if nm.lower().endswith(".wav")]
+        if wavs:
+            return wavs[0]
+        # Any audio as last resort
+        any_audio = [
+            os.path.join(voices_dir, nm)
+            for nm in sorted(os.listdir(voices_dir))
+            if nm.lower().endswith((".wav", ".mp3", ".flac", ".m4a", ".ogg"))
         ]
-        for p in preferred:
-            if os.path.isfile(p):
-                return p
-        # Pick first wav
-        candidates = [nm for nm in sorted(os.listdir(voices_dir)) if nm.lower().endswith(".wav")]
-        if candidates:
-            return os.path.join(voices_dir, candidates[0])
+        if any_audio:
+            return any_audio[0]
     except Exception:
         pass
-    return voice_path if (voice_path and os.path.isfile(voice_path)) else None
+    return None
+
+
+def _pick_voice_for_gender(gender: str | None) -> str | None:
+    """Choose the best matching reference voice file for the narrator gender.
+
+    Walks assets/audio/voices recursively and scores candidates:
+    - Prefer .wav over other formats
+    - +3 if parent folder name equals gender (male/female)
+    - +2 if filename contains gender tokens (male/man/m_/m-/ _m /boy; female/woman/f_/f-/ _f /girl)
+    - +1 if any path component contains a gender token
+    Highest score wins; ties resolved by alphabetical path.
+    """
+    try:
+        voices_root = os.path.join(PROJECT_ROOT, "assets", "audio", "voices")
+        g = (gender or "").strip().lower()
+        if g not in ("male", "female"):
+            g = None
+
+        allowed_exts = (".wav", ".mp3", ".flac", ".m4a", ".ogg")
+        pref_ext_bonus = {".wav": 2, ".mp3": 1, ".flac": 1, ".m4a": 1, ".ogg": 1}
+
+        if g == "male":
+            toks = ["male", "man", "m_", "m-", "_m", "boy"]
+        elif g == "female":
+            toks = ["female", "woman", "f_", "f-", "_f", "girl"]
+        else:
+            toks = []
+
+        candidates: list[str] = []
+        for root, _dirs, files in os.walk(voices_root):
+            for nm in files:
+                if nm.lower().endswith(allowed_exts):
+                    full = os.path.join(root, nm)
+                    if os.path.isfile(full):
+                        candidates.append(full)
+
+        if not candidates:
+            return None
+
+        def _component_tokens(path: str) -> list[str]:
+            try:
+                rel = os.path.relpath(path, voices_root).lower()
+            except Exception:
+                rel = path.lower()
+            return [p for p in rel.replace("\\", "/").split("/") if p]
+
+        def _score(path: str) -> tuple[int, str]:
+            # extension preference
+            ext = os.path.splitext(path)[1].lower()
+            score = pref_ext_bonus.get(ext, 0)
+            if g:
+                parts = _component_tokens(path)
+                parent = parts[-2] if len(parts) >= 2 else ""
+                base = os.path.basename(path).lower()
+                # folder exact match
+                if parent == g:
+                    score += 3
+                # filename token match
+                if any(tok in base for tok in toks):
+                    score += 2
+                # any path component contains token
+                if any(any(tok in comp for tok in toks) for comp in parts):
+                    score += 1
+            # tie-breaker: alphabetical path
+            return (score, path.lower())
+
+        best = max(candidates, key=_score)
+        return best
+    except Exception:
+        return None
 
 
 def main() -> int:
@@ -180,12 +260,48 @@ def main() -> int:
                 except Exception:
                     pass
 
-                # pick voice: CLI override > info.txt > default
+                # pick voice: CLI override > narrator-based selection > legacy info.txt voice > directory default
                 voice_path = args.voice
+                meta = read_info(proj)
+                narrator = (meta.get("narrator") or "").strip().lower()
                 if not voice_path:
-                    meta = read_info(proj)
-                    voice_path = meta.get("voice")
-                voice_path = _prefer_wav_voice(voice_path)
+                    voice_path = _pick_voice_for_gender(narrator)
+                if not voice_path:
+                    # legacy compatibility: use voice from info.txt if present
+                    legacy = meta.get("voice")
+                    voice_path = _prefer_wav_voice(legacy)
+                if not voice_path:
+                    # final fallback: any voice in directory
+                    voice_path = _prefer_wav_voice(None)
+
+                # If narrator is set but selected voice path indicates opposite gender, try to re-pick once
+                def _guess_gender_from_path(p: str | None) -> str | None:
+                    if not p:
+                        return None
+                    low = p.lower()
+                    if any(tok in low for tok in ["female", "woman", "f_", "f-", "_f", "girl"]):
+                        return "female"
+                    if any(tok in low for tok in ["male", "man", "m_", "m-", "_m", "boy"]):
+                        return "male"
+                    # parent folder hint
+                    parts = low.replace("\\", "/").split("/")
+                    if "female" in parts:
+                        return "female"
+                    if "male" in parts:
+                        return "male"
+                    return None
+
+                sel_g = _guess_gender_from_path(voice_path)
+                force_preset = None
+                if narrator in ("male", "female") and sel_g and sel_g != narrator:
+                    repick = _pick_voice_for_gender(narrator)
+                    if repick:
+                        voice_path = repick
+                        sel_g = _guess_gender_from_path(voice_path)
+                    if not repick or sel_g != narrator:
+                        # no suitable reference voice found -> use preset speaker matching narrator
+                        voice_path = None
+                        force_preset = ("male-en-5" if narrator == "male" else "female-en-5")
 
                 # single-line dynamic status (no library spam)
                 text = read_text(story_txt)
@@ -227,7 +343,11 @@ def main() -> int:
                     try:
                         with contextlib.redirect_stdout(io.StringIO()):
                             with contextlib.redirect_stderr(io.StringIO()):
-                                a, sr = synth_tts(tts, blk, voice_path, args.lang, args.silence_ms)
+                                # if no voice found but narrator known, use XTTS built-in speaker presets as a fallback
+                                preset_speaker = force_preset
+                                if not preset_speaker and not voice_path and narrator in ("male", "female"):
+                                    preset_speaker = ("male-en-5" if narrator == "male" else "female-en-5")
+                                a, sr = synth_tts(tts, blk, voice_path, args.lang, args.silence_ms, preset_speaker)
                     except KeyboardInterrupt:
                         interrupted = True
                         break
@@ -281,6 +401,10 @@ def main() -> int:
                     from ytstory.status import write_info  # lazy import
                     if voice_path:
                         write_info(proj, {"voice file": voice_path})
+                    else:
+                        # If we used preset speaker, record it in info
+                        if narrator in ("male", "female"):
+                            write_info(proj, {"voice file": f"preset:{'male-en-5' if narrator == 'male' else 'female-en-5'}"})
                 except Exception:
                     pass
                 # mark complete

@@ -144,6 +144,49 @@ def main() -> int:
         f.write(story_text)
     print(f"Saved text -> {story_txt_path}")
 
+    # 1.5) Immediately write initial info with CTR-optimized thumbnail scene
+    info_path = os.path.join(project_dir, "info.txt")
+    try:
+        from ytstory.story import generate_clickable_thumbnail_scenes, extract_thumbnail_scene_sentences  # type: ignore
+        best_prompt, all_prompts = generate_clickable_thumbnail_scenes(
+            story_text, model_name=model_name, num_options=3
+        )
+        # Human-readable scene summary: exactly 4 sentences (characters, location, style, composition/prop)
+        scene_summary = extract_thumbnail_scene_sentences(story_text, model_name=model_name, num_sentences=3)
+    except Exception:
+        best_prompt, all_prompts, scene_summary = "", [], ""
+    with open(info_path, "w", encoding="utf-8") as f:
+        f.write(f"Created: {created_at}\n")
+        f.write(f"Topic: {topic}\n")
+        f.write(f"Target words: {target_words}\n")
+        if scene_summary:
+            f.write(f"thumbnail_scene: {scene_summary}\n")
+        if all_prompts:
+            f.write(f"thumbnail_scene_alternatives: {' | '.join(all_prompts)}\n")
+
+    # 1.6) Auto-generate preview image via Leonardo AI if API key is set
+    try:
+        api_key = os.getenv("LEONARDO_API_KEY")
+        if api_key:
+            from scripts.make_thumbnail_leonardo import (
+                leonardo_generate_photoreal,
+                leonardo_poll_generation,
+                _download_first_image,
+            )
+            prompt_for_img = scene_summary or best_prompt or topic
+            gen_id = leonardo_generate_photoreal(
+                api_key=api_key,
+                prompt=prompt_for_img,
+                width=1024,
+                height=576,
+                preset_style="CINEMATIC",
+            )
+            data = leonardo_poll_generation(api_key, gen_id)
+            img = _download_first_image(data)
+            img.save(os.path.join(project_dir, "thumbnail.png"))
+    except Exception:
+        pass
+
     # 2) Synthesize audio with XTTS v2
     print("Loading TTS model (XTTS v2)…")
     t0 = time.time()
@@ -172,12 +215,8 @@ def main() -> int:
     print(f"Audio write time: {time.time() - t2:.2f}s")
     print(f"Saved audio -> {audio_out}")
 
-    # 3) Write a small info file with metadata
-    info_path = os.path.join(project_dir, "info.txt")
-    with open(info_path, "w", encoding="utf-8") as f:
-        f.write(f"Created: {created_at}\n")
-        f.write(f"Topic: {topic}\n")
-        f.write(f"Target words: {target_words}\n")
+    # 3) Append runtime metadata (do not overwrite early thumbnail scene)
+    with open(info_path, "a", encoding="utf-8") as f:
         f.write(f"Voice file: {voice_path}\n")
         f.write(f"LLM model: {model_name}\n")
         f.write("TTS model: tts_models/multilingual/multi-dataset/xtts_v2\n")

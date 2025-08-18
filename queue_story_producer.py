@@ -24,10 +24,234 @@ for p in (PROJECT_ROOT, SRC_ROOT):
         sys.path.insert(0, p)
 
 from ytstory import story as story_gen  # type: ignore
-from make_full_video import find_next_project_dir  # type: ignore
 from ytstory.status import set_stage, write_info  # type: ignore
 from src.ytstory import llm as local_llm  # type: ignore
 import random
+
+
+def _read_text_file(file_path: str) -> str:
+    """Return file contents or empty string on any error."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            return f.read()
+    except Exception:
+        return ""
+
+
+def _first_non_empty_line(file_path: str) -> str | None:
+    """Return first non-empty trimmed line from file, or None."""
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if s:
+                    return s
+    except Exception:
+        pass
+    return None
+
+
+def _get_active_channel(project_root: str) -> str | None:
+    """Pick active channel as the first non-empty line from channels/channels.txt."""
+    path = os.path.join(project_root, "channels", "channels.txt")
+    name = _first_non_empty_line(path)
+    return name
+
+
+def _read_channel_description_and_tags(project_root: str, channel_name: str) -> tuple[str, str]:
+    """Load base description and tags for a channel. Returns (description, tags_csv)."""
+    ch_dir = os.path.join(project_root, "channels", channel_name)
+    desc_path = os.path.join(ch_dir, "description.txt")
+    tags_path = os.path.join(ch_dir, "tags.txt")
+    base_desc = _read_text_file(desc_path)
+    base_tags = _read_text_file(tags_path)
+    return base_desc, base_tags
+
+
+def _sanitize_single_line(text: str, max_len: int | None = None) -> str:
+    """Collapse whitespace and newlines to a single line; optionally clamp length."""
+    s = " ".join((text or "").split())
+    if max_len is not None and max_len > 0 and len(s) > max_len:
+        s = s[:max_len].rstrip()
+    return s
+
+
+def _read_effect_opacity_ranges(project_root: str) -> dict[str, tuple[float, float]]:
+    """Parse assets/effects/attribution.txt mapping 'file | min-max' (percents) to (min,max) in 0..1.
+
+    Example line: 'vintage7.mp4 | 20-50' → {'vintage7.mp4': (0.20, 0.50)}
+    """
+    result: dict[str, tuple[float, float]] = {}
+    path = os.path.join(project_root, "assets", "effects", "attribution.txt")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                # split by '|'
+                parts = [p.strip() for p in line.split("|")]
+                if len(parts) != 2:
+                    continue
+                fname, rng = parts[0], parts[1]
+                # acceptable rng formats: '20-50', '0.2-0.5', '20% - 50%'
+                rng = rng.replace("%", "")
+                if "-" not in rng:
+                    continue
+                a, b = [p.strip() for p in rng.split("-", 1)]
+                try:
+                    va = float(a)
+                    vb = float(b)
+                except Exception:
+                    continue
+                # If values are >1, assume percents
+                if va > 1.0 or vb > 1.0:
+                    va /= 100.0
+                    vb /= 100.0
+                # clamp and order
+                lo = max(0.0, min(1.0, min(va, vb)))
+                hi = max(0.0, min(1.0, max(va, vb)))
+                if lo <= hi and fname:
+                    result[fname] = (lo, hi)
+    except Exception:
+        pass
+    return result
+
+
+def _read_channels_list(project_root: str) -> list[str]:
+    path = os.path.join(project_root, "channels", "channels.txt")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return [line.strip() for line in f if line.strip()]
+    except Exception:
+        return []
+
+
+def _select_channel_for_run(project_root: str, arg_channel: str | None) -> tuple[str, str, str]:
+    """Resolve channel for this run and preload base description/tags.
+
+    Returns (channel_name, base_desc, base_tags).
+    """
+    channels = _read_channels_list(project_root)
+    default_name = arg_channel or (channels[0] if channels else None)
+    chosen = default_name
+    try:
+        if arg_channel is None and sys.stdin and sys.stdin.isatty():
+            # Interactive prompt once per run
+            if channels:
+                print("Available channels:")
+                for idx, nm in enumerate(channels, 1):
+                    print(f"  {idx}. {nm}")
+            prompt = f"Channel [{default_name or 'ToriStory'}]: "
+            user_in = input(prompt).strip()
+            if user_in:
+                # allow numeric index or explicit name
+                if user_in.isdigit():
+                    k = int(user_in)
+                    if 1 <= k <= len(channels):
+                        chosen = channels[k - 1]
+                    else:
+                        chosen = user_in
+                else:
+                    chosen = user_in
+    except Exception:
+        pass
+    if not chosen:
+        chosen = _get_active_channel(project_root) or "ToriStory"
+
+    base_desc, base_tags = _read_channel_description_and_tags(project_root, chosen)
+    if not base_desc:
+        base_desc = (
+            "Real-life dilemmas, anonymized and narrated. New uploads every day. "
+            "Names and details are changed. Opinions are for entertainment, not advice."
+        )
+    if not base_tags:
+        base_tags = (
+            "relationship stories, relationship advice, dating stories, marriage drama, breakup stories, "
+            "trust issues, red flags, boundaries, communication skills, family advice"
+        )
+    return chosen, base_desc, base_tags
+
+
+def _generate_video_description(
+    *,
+    base_description: str,
+    topic: str,
+    story_text: str,
+    hook_line: str,
+    model: str = "llama3.2:3b",
+) -> str:
+    """Lightly paraphrase channel description with story context; keep one paragraph."""
+    system = (
+        "You rewrite YouTube video descriptions. Preserve the meaning, disclaimers, and any hashtags. "
+        "Make subtle synonym changes and optionally weave in 1–2 topical keywords from the provided story topic/hook. "
+        "Keep it in English, one short paragraph, no line breaks, no links or emojis."
+    )
+    user = (
+        f"Base description:\n{base_description}\n\n"
+        f"Story topic: {topic}\n"
+        f"Thumbnail hook: {hook_line}\n\n"
+        "Rewrite now as ONE short paragraph (250–400 characters). Return ONLY the paragraph."
+    )
+    out = local_llm.chat(
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model,
+        temperature=0.7,
+        num_predict=320,
+        options={"num_ctx": 1024},
+    )
+    return _sanitize_single_line(out or "", max_len=500)
+
+
+def _generate_video_tags(
+    *,
+    base_tags_csv: str,
+    topic: str,
+    hook_line: str,
+    model: str = "llama3.2:3b",
+) -> str:
+    """Produce a varied, relevant comma-separated tags line. No hashtags, <=500 chars."""
+    system = (
+        "You rewrite YouTube TAGS (comma-separated). Keep them relevant, no hashtags (#). "
+        "Lightly shuffle/reorder and swap some phrases with close synonyms. Add 1–2 topical phrases based on the topic/hook. "
+        "Return a single comma-separated line, 10–18 tags total, max 500 characters."
+    )
+    user = (
+        f"Base tags (comma-separated):\n{base_tags_csv}\n\n"
+        f"Story topic: {topic}\n"
+        f"Thumbnail hook: {hook_line}\n\n"
+        "Return ONLY the comma-separated tag list."
+    )
+    out = local_llm.chat(
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model,
+        temperature=0.65,
+        num_predict=220,
+        options={"num_ctx": 768},
+    )
+    # Normalize: split by comma, trim, dedupe, clamp
+    parts = [p.strip() for p in (out or "").split(",") if p.strip()]
+    seen: set[str] = set()
+    norm: list[str] = []
+    for p in parts:
+        key = p.lower()
+        if key not in seen:
+            seen.add(key)
+            norm.append(p)
+        if len(norm) >= 18:
+            break
+    if not norm:
+        # fallback: collapse base
+        parts = [p.strip() for p in (base_tags_csv or "").split(",") if p.strip()]
+        norm = parts[:12] if parts else []
+    tags_line = ", ".join(norm)
+    return _sanitize_single_line(tags_line, max_len=500)
 
 
 def write_text(path: str, content: str) -> None:
@@ -36,14 +260,62 @@ def write_text(path: str, content: str) -> None:
         f.write(content)
 
 
+def find_next_project_dir(base_dir: str, prefix: str = "project") -> str:
+    os.makedirs(base_dir, exist_ok=True)
+    try:
+        existing = [name for name in os.listdir(base_dir) if os.path.isdir(os.path.join(base_dir, name))]
+    except Exception:
+        existing = []
+    max_n = 0
+    import re as _re
+    pattern = _re.compile(rf"^{_re.escape(prefix)}(\d+)$")
+    for name in existing:
+        m = pattern.match(name)
+        if m:
+            try:
+                num = int(m.group(1))
+                if num > max_n:
+                    max_n = num
+            except ValueError:
+                pass
+    return os.path.join(base_dir, f"{prefix}{max_n + 1}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Queue producer: generate story-only projects (root-level)")
     ap.add_argument("--topic", default="A life-changing secret revealed after years")
     ap.add_argument("--target_words", type=int, default=1000)
-    ap.add_argument("--count", type=int, default=50, help="How many projects to prepare")
+    ap.add_argument("--count", type=int, default=10, help="How many projects to prepare")
     ap.add_argument("--sleep", type=float, default=0.5, help="Pause between projects (s)")
     ap.add_argument("--test", action="store_true", help="Limit text size (faster)")
+    # channel selection removed: channels are assigned per-variant at render stage
     args = ap.parse_args()
+
+    # Interactive overrides: ask how many projects and the topic
+    try:
+        if sys.stdin and sys.stdin.isatty():
+            # Count
+            def _ask_count(default_val: int) -> int:
+                while True:
+                    raw = input(f"Сколько проектов создать? [{default_val}]: ").strip()
+                    if not raw:
+                        return int(default_val)
+                    try:
+                        val = int(raw)
+                        if val > 0:
+                            return val
+                    except Exception:
+                        pass
+                    print("Введите целое число > 0.")
+
+            args.count = _ask_count(args.count)
+
+            # Topic
+            topic_raw = input(f"Тема/идея истории [{args.topic}]: ").strip()
+            if topic_raw:
+                args.topic = topic_raw
+    except Exception:
+        pass
 
     # Precompute session pools for unique random backgrounds/effects
     # Backgrounds: only from assets/videos/walking/* subfolders that contain video files
@@ -101,6 +373,11 @@ def main() -> int:
     narrator_plan = ["female"] * num_female + ["male"] * num_male
     random.shuffle(narrator_plan)
 
+    # Channel is assigned later per-variant in render worker; no channel at this stage
+
+    # Preload effect opacity mapping once per run
+    eff_opacity_ranges = _read_effect_opacity_ranges(PROJECT_ROOT)
+
     for i in range(args.count):
         project_dir = find_next_project_dir(base_dir=os.path.join(PROJECT_ROOT, "final"), prefix="project")
         os.makedirs(project_dir, exist_ok=True)
@@ -109,9 +386,19 @@ def main() -> int:
 
         # init status: story processing; tts/render pending
         info_path = os.path.join(project_dir, "info.txt")
-        write_text(info_path, f"Created: {created_at}\nTopic: {args.topic}\nTarget words: {args.target_words}\nstory: processing\ntts: pending\nrender: pending\n")
+        write_text(
+            info_path,
+            (
+                f"Created: {created_at}\n"
+                f"Topic: {args.topic}\n"
+                f"Target words: {args.target_words}\n"
+                f"story: processing\n"
+                f"tts: pending\n"
+                f"render: pending\n"
+            ),
+        )
 
-        # random asset choices written to info.txt for downstream stages
+        # random asset choices (не пишем в корневой info, т.к. теперь вариативность на уровне vXX)
         try:
             # narrator preference for this project (from session plan)
             planned_gender = None
@@ -120,40 +407,7 @@ def main() -> int:
             except Exception:
                 planned_gender = None
 
-            # voice: pick to match planned_gender; if no plan, bias to male (80%)
-            voices_root = os.path.join(PROJECT_ROOT, "assets", "audio", "voices")
-            male_dir = os.path.join(voices_root, "male")
-            female_dir = os.path.join(voices_root, "female")
-            def _collect(dir_path: str, sub: str) -> list[str]:
-                return [
-                    os.path.join("assets", "audio", "voices", sub, f)
-                    for f in (sorted(os.listdir(dir_path)) if os.path.isdir(dir_path) else [])
-                    if f.lower().endswith((".wav", ".mp3", ".flac", ".m4a", ".ogg"))
-                ]
-            males = _collect(male_dir, "male")
-            females = _collect(female_dir, "female")
-            # fallback: root files with gender hints
-            try:
-                root_files_full = [f for f in sorted(os.listdir(voices_root)) if os.path.isfile(os.path.join(voices_root, f))]
-            except Exception:
-                root_files_full = []
-            root_files = [os.path.join("assets", "audio", "voices", f) for f in root_files_full if f.lower().endswith((".wav", ".mp3", ".flac", ".m4a", ".ogg"))]
-            if not males:
-                males = [v for v in root_files if any(k in v.lower() for k in ["male", "man", "m_"])]
-            if not females:
-                females = [v for v in root_files if any(k in v.lower() for k in ["female", "woman", "f_"])]
-
-            def _pick_voice_for(g: str) -> str:
-                pool = males if g == "male" else females
-                if pool:
-                    return random.choice(pool)
-                all_vs = males + females + root_files
-                return random.choice(all_vs) if all_vs else os.path.join("assets", "audio", "voices", "female.wav")
-
-            gender = (planned_gender or ("male" if random.random() < 0.8 else "female")).lower()
-            if gender not in ("male", "female"):
-                gender = "male"
-            voice_choice = _pick_voice_for(gender)
+            # narrator/voice will be decided later by LLM and TTS stages
 
             # background/effect unique pairing within session
             def _pick_unique_pair() -> tuple[str, str]:
@@ -230,19 +484,29 @@ def main() -> int:
             fx_zoom_bg = (round(random.uniform(1.02, 1.05), 3) if _rand_bool(0.7) else 1.0)
             fx_zoom_eff = (round(random.uniform(1.01, 1.04), 3) if _rand_bool(0.6) else 1.0)
 
-            write_info(project_dir, {
-                "voice": voice_choice,
-                "effect": effect_choice,
-                "background": background_choice,
-                "font": font_choice,
-                "effect_color": color_choice,
-                "narrator": gender,
-                # store fx config for render stage
-                "fx_mirror_bg": str(fx_mirror_bg).lower(),
-                "fx_mirror_eff": str(fx_mirror_eff).lower(),
-                "fx_zoom_bg": f"{fx_zoom_bg}",
-                "fx_zoom_eff": f"{fx_zoom_eff}",
-            })
+            # Pick opacity for effect based on attribution ranges (if present)
+            try:
+                eff_name = os.path.basename(effect_choice)
+                lo_hi = eff_opacity_ranges.get(eff_name)
+                if lo_hi:
+                    lo, hi = lo_hi
+                    # uniform random in [lo, hi]
+                    opacity = random.uniform(lo, hi)
+                else:
+                    opacity = 0.3
+            except Exception:
+                opacity = 0.3
+
+            # Pick very subtle contrast factor: randomly lower or raise by up to 1%
+            try:
+                delta = random.uniform(-0.01, 0.01)
+                contrast = 1.0 + delta
+                # clamp to ultra-narrow bounds (±1%)
+                contrast = max(0.99, min(1.01, contrast))
+            except Exception:
+                contrast = 1.0
+
+            pass
         except Exception:
             pass
 
@@ -259,25 +523,32 @@ def main() -> int:
             print("\r" + line + pad, end="", flush=True)
             last_len = len(line)
 
-        # narrator preference derived from chosen voice in info
-        try:
-            from ytstory.status import read_info as _read_info
-            meta_for_narr = _read_info(project_dir)
-            narrator_pref = (meta_for_narr.get("narrator") or "").strip().lower() or None
-        except Exception:
-            narrator_pref = None
-
         text = story_gen.generate_story_streaming(
             topic=args.topic,
             target_words=(200 if args.test else args.target_words),
             model_name=model_name,
             on_progress=_progress,
-            narrator_preference=narrator_pref,
+            narrator_preference=None,
         )
         # clear progress line
         if last_len:
             print("\r" + " " * last_len + "\r", end="", flush=True)
-        # No post-hoc narrator or voice overrides — voice/narrator fixed up front
+        # Extract narrator header if present and save to info.txt, remove from text
+        try:
+            import re as _re2
+            header_re = _re2.compile(r"^\s*(?:VOICE|Narrator|narrator)\s*:\s*(male|female)\b", _re2.IGNORECASE)
+            lines = text.splitlines()
+            narrator_detected = None
+            if lines:
+                m = header_re.match(lines[0])
+                if m:
+                    narrator_detected = m.group(1).strip().lower()
+                    lines = lines[1:]
+            text = ("\n".join(lines)).lstrip()
+            if narrator_detected:
+                write_info(project_dir, {"narrator": narrator_detected})
+        except Exception:
+            pass
 
         if args.test:
             text = " ".join(text.split()[:200])
@@ -313,10 +584,62 @@ def main() -> int:
             if hl_start != -1 and hl_end != -1 and hl_end > hl_start:
                 highlight = hook_line[hl_start + 5 : hl_end].strip()
                 hook_line = (hook_line[:hl_start] + highlight + hook_line[hl_end + 6 :]).strip()
+            # Derive proper scene description (exactly 4 sentences) from story text
+            try:
+                from ytstory.story import extract_thumbnail_scene_sentences  # type: ignore
+                scene_summary = extract_thumbnail_scene_sentences(text, model_name="llama3.2:3b", num_sentences=3)
+            except Exception:
+                scene_summary = highlight or ""
             write_info(project_dir, {
-                "thumbnail_hook": hook_line,
-                "thumbnail_highlight": (highlight or ""),
+                "video_title": hook_line,
+                "thumbnail_scene": scene_summary,
             })
+
+            # Description and tags are generated per-variant in render worker based on assigned channel
+            # Auto-generate preview if LEONARDO_API_KEY is set (env or channels/tokens/leonardo*.txt)
+            try:
+                def _read_leonardo_key() -> str | None:
+                    k = os.getenv("LEONARDO_API_KEY")
+                    if k:
+                        return k.strip()
+                    cand = [
+                        os.path.join(PROJECT_ROOT, "channels", "tokens", "leonardo.txt"),
+                        os.path.join(PROJECT_ROOT, "channels", "tokens", "leonardo_api_key.txt"),
+                    ]
+                    for p in cand:
+                        try:
+                            if os.path.isfile(p):
+                                with open(p, "r", encoding="utf-8") as f:
+                                    v = f.read().strip()
+                                    if v:
+                                        return v
+                        except Exception:
+                            pass
+                    return None
+
+                api_key = _read_leonardo_key()
+                if api_key and scene_summary:
+                    from scripts.make_thumbnail_leonardo import (
+                        leonardo_generate_photoreal,
+                        leonardo_poll_generation,
+                        _download_first_image,
+                    )
+                    gen_id = leonardo_generate_photoreal(
+                        api_key=api_key,
+                        prompt=scene_summary,
+                        width=1024,
+                        height=576,
+                        preset_style="CINEMATIC",
+                    )
+                    data = leonardo_poll_generation(api_key, gen_id)
+                    img = _download_first_image(data)
+                    outp = os.path.join(project_dir, "thumbnail.png")
+                    img.save(outp)
+                    print(f"[thumb] saved: {outp}")
+                else:
+                    print("[thumb] skipped: no Leonardo API key found (set LEONARDO_API_KEY or channels/tokens/leonardo*.txt)")
+            except Exception:
+                print("[thumb] generation failed")
         except Exception:
             # Non-fatal; continue pipeline
             pass
@@ -368,6 +691,32 @@ def main() -> int:
     ap.add_argument("--sleep", type=float, default=0.5, help="Pause between projects (s)")
     ap.add_argument("--test", action="store_true", help="Limit text size (faster)")
     args = ap.parse_args()
+
+    # Interactive overrides: ask how many projects and the topic
+    try:
+        if sys.stdin and sys.stdin.isatty():
+            # Count
+            def _ask_count(default_val: int) -> int:
+                while True:
+                    raw = input(f"Сколько проектов создать? [{default_val}]: ").strip()
+                    if not raw:
+                        return int(default_val)
+                    try:
+                        val = int(raw)
+                        if val > 0:
+                            return val
+                    except Exception:
+                        pass
+                    print("Введите целое число > 0.")
+
+            args.count = _ask_count(args.count)
+
+            # Topic
+            topic_raw = input(f"Тема/идея истории [{args.topic}]: ").strip()
+            if topic_raw:
+                args.topic = topic_raw
+    except Exception:
+        pass
 
     for i in range(args.count):
         project_dir = find_next_project_dir(base_dir="final", prefix="project")

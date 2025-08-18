@@ -83,7 +83,7 @@ def main():
 			k, v = line.split(":", 1)
 			info[k.strip().lower()] = v.strip()
 
-	prompt = args.prompt or info.get("thumbnail_hook") or info.get("topic") or "dramatic confrontation in a grocery store aisle, cinematic lighting, high detail, vibrant colors, emotional faces"
+	prompt = args.prompt or info.get("thumbnail_scene") or info.get("video_title") or info.get("topic") or "dramatic confrontation in a grocery store aisle, cinematic lighting, high detail, vibrant colors, emotional faces"
 
 	device = None if args.device == "auto" else args.device
 	pipe = load_pipeline(args.base, device=device)
@@ -104,7 +104,7 @@ def main():
 		generator=generator,
 	).images[0]
 
-	image = render_text(image, args.title or info.get("thumbnail_highlight") or info.get("thumbnail_hook") or "", Path(args.font))
+	image = render_text(image, args.title or info.get("video_title") or "", Path(args.font))
 	thumb_path.parent.mkdir(parents=True, exist_ok=True)
 	image.save(thumb_path)
 	print(f"Saved thumbnail: {thumb_path}")

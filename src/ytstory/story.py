@@ -8,13 +8,15 @@ from .llm import chat, chat_stream
 
 
 SYSTEM_PROMPT = (
-    "You are a professional scriptwriter for an emotional YouTube storytelling channel targeting "
-    "older English-speaking viewers (mostly aged 40–50). Write in English, first-person narrative. "
-    "Tone: calm, deep, reflective, emotionally engaging — suitable for radio-like listening. "
-    "Must include: a clear protagonist; a strong emotional hook within the first 3 lines; rising emotional tension with betrayal or mystery; "
-    "a meaningful twist around the midpoint; and a reflective moral at the end. "
-    "Style: paragraphs of 3–4 sentences, natural rhythm with pauses and ellipses (…). "
-    "Strictly avoid any headings, numbers, list markers, section labels, or meta commentary. "
+    "You are a professional scriptwriter for a YouTube storytelling channel targeting 25–35-year-old listeners. "
+    "Write in English, first-person narrative in a conversational 'Reddit-confessional' voice (r/relationships / r/TrueOffMyChest vibe). "
+    "Style: punchy, modern, emotionally charged; show, don't tell. Paragraphs of 2–3 sentences. Short sentences are fine. "
+    "Always keep intrigue: open with a hard hook in the first 2–3 lines (an unresolved question or shocking moment). "
+    "Make the story ACTION-DRIVEN: show visible conflict and movement — heated arguments, shouting, slammed doors, betrayal reveals, cheating confrontations, storming out, tearing letters, phones dropped, etc. "
+    "Use concrete physical beats and gestures (pointing, grabbing a bag, knocking a glass, stepping back). Keep dialogue lines short and to the point. "
+    "Escalate stakes quickly and include one meaningful twist around the midpoint. "
+    "End with a satisfying or morally ambiguous resolution that invites reflection (but no moralizing lecture). "
+    "Do NOT use headings, lists, numbered items, labels (e.g., OP/AITA), or meta/platform commentary. Do not mention Reddit explicitly. "
     "Return only TTS-ready story text."
 )
 
@@ -151,8 +153,10 @@ def _build_section_instruction(
 
     guidance = (
         f"Write section {section_index + 1} of the story (title hint: '{section_title}') in first person. "
-        f"Target {target_words} words (±10%). Maintain a calm, deep, reflective, emotionally engaging tone. "
-        "Use paragraphs of 3–4 sentences; use ellipses (…) for natural rhythm. "
+        f"Target {target_words} words (±10%). Maintain a conversational Reddit-style confessional tone for a 25–35 narrator: vivid, suspenseful, and concise. "
+        "Use paragraphs of 2–3 sentences; dynamic rhythm; allow short dialogue lines in quotes if natural. "
+        "Show visible action and conflict in this section (arguments, confrontation, betrayal reveal, walking out). Use active verbs and concrete gestures. "
+        "End the section with a small cliffhanger or unresolved question when natural. "
         "Do not summarize other sections; focus only on this part while ensuring smooth continuity. "
         "Absolutely no headings, lists, numbers, or meta text — return only story paragraphs."
     )
@@ -243,3 +247,242 @@ def generate_story_streaming(
         parts.append(section_text)
     return "\n\n".join(parts) + "\n"
 
+
+def generate_thumbnail_scene_prompt(story_text: str, *, model_name: str = "llama3.2:3b") -> str:
+    """Derive a concise photorealistic scene description for thumbnail generation.
+
+    Produces a single English prompt (30–60 words) describing a cinematic,
+    photorealistic scene with 1–2 main characters and their emotions, setting,
+    and lighting. Avoids any instruction words like "thumbnail" or camera jargon.
+    """
+    system = (
+        "You are a creative director writing a SINGLE prompt for a photorealistic thumbnail scene. "
+        "Write in English, 30–60 words. Describe 1–2 main characters (age/gender if inferable), "
+        "their emotions, setting/environment, time of day, and cinematic lighting. Use natural language. "
+        "Do NOT include any overlay text, watermark, labels, lists, or meta commentary. "
+        "Avoid camera jargon beyond subtle mentions (e.g., shallow depth of field)."
+    )
+    user = (
+        "Summarize a single cinematic moment that represents this story as a still image. "
+        "Return ONLY the scene description:\n\n" + story_text[:4000]
+    )
+
+    prompt = chat(
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model_name,
+        temperature=0.5,
+        num_predict=160,
+    )
+    return (prompt or "").strip().replace("\n", " ")
+
+
+def generate_clickable_thumbnail_scenes(
+    story_text: str,
+    *,
+    model_name: str = "llama3.2:3b",
+    num_options: int = 3,
+) -> tuple[str, list[str]]:
+    """Generate multiple CTR-optimized photorealistic scene prompts and pick the best.
+
+    Returns (best_prompt, all_prompts). Each prompt is a single sentence (30–60 words)
+    suitable for photorealistic thumbnail generation (no overlay text).
+    """
+    import json, re
+
+    num_options = max(2, min(6, int(num_options)))
+
+    system = (
+        "You are a YouTube thumbnail CTR strategist and creative director. "
+        "Given a long first-person story, extract its core conflict and propose several "
+        "photorealistic thumbnail SCENES that are maximally clickable. Use human-centric, "
+        "high-emotion moments with clear stakes, props that symbolize the secret/conflict (e.g., letter, torn photo, test result), "
+        "and simple backgrounds. Favor two-person confrontations (protagonist + other), visible emotions (tears, shock, guilt), "
+        "and cinematic lighting. Ensure left-side negative space is possible (composition that can leave space). "
+        "Avoid any overlay text/watermarks in the prompt; do not use meta language."
+    )
+
+    user = (
+        "From the story below, produce STRICT JSON with this shape:\n\n"
+        "{\n"
+        "  \"best_index\": 0,\n"
+        "  \"scenes\": [\n"
+        "    {\"prompt\": \"30-60 word photorealistic scene\"},\n"
+        "    {\"prompt\": \"...\"}\n"
+        "  ]\n"
+        "}\n\n"
+        f"Generate exactly {num_options} scenes. Criteria for best_index: highest click-through likelihood given visible emotion, clear conflict, readable props, and simple cinematic composition with shallow depth of field.\n\n"
+        "Story (truncate if long):\n\n" + story_text[:6000]
+    )
+
+    raw = chat(
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model_name,
+        temperature=0.6,
+        num_predict=500,
+        options={"num_ctx": 2048},
+    )
+
+    text = (raw or "").strip()
+
+    def _parse_json(s: str) -> dict:
+        try:
+            return json.loads(s)
+        except Exception:
+            # try to locate the first { ... } block
+            m = re.search(r"\{[\s\S]*\}", s)
+            if m:
+                try:
+                    return json.loads(m.group(0))
+                except Exception:
+                    pass
+            # fallback: treat entire text as single prompt
+            return {"best_index": 0, "scenes": [{"prompt": s}]}
+
+    obj = _parse_json(text)
+    scenes = obj.get("scenes") or []
+    prompts: list[str] = []
+    for item in scenes:
+        p = (item or {}).get("prompt") or ""
+        p = p.strip().replace("\n", " ")
+        if p:
+            # Safety clamp length
+            if len(p.split()) > 70:
+                p = " ".join(p.split()[:70])
+            prompts.append(p)
+    if not prompts:
+        # fallback to single generic prompt
+        single = generate_thumbnail_scene_prompt(story_text, model_name=model_name)
+        return single, [single]
+
+    best_index = obj.get("best_index")
+    try:
+        best_index = int(best_index)
+    except Exception:
+        best_index = 0
+    if best_index < 0 or best_index >= len(prompts):
+        best_index = 0
+
+    return prompts[best_index], prompts
+
+
+def extract_thumbnail_scene_sentences(
+    story_text: str,
+    *,
+    model_name: str = "llama3.2:3b",
+    num_sentences: int = 3,
+) -> str:
+    """Extract a concise, cinematic scene description for an image prompt: 3 comma-separated clauses, no periods.
+
+    Structure (3 clauses):
+    1) Characters full-body (1–2 people with attire/age/gender and visible emotion; mention 'full-body visible')
+    2) Location/time (concrete setting/environment; e.g., night office with city skyline)
+    3) Style+composition+prop (photorealism, cinematic lighting, shallow DOF; at least two characters visible; full-body framing; negative space on the left; one prop that symbolizes the secret)
+    """
+    num = max(3, min(3, int(num_sentences)))
+    system = (
+        "You are a visual director. From the story below, pick ONE cinematic moment for a thumbnail. "
+        "Return EXACTLY "
+        f"{num} clauses in English, separated by commas; do NOT use periods or question/exclamation marks. "
+        "Use this structure strictly: (1) Characters full-body and emotion (say 'full-body visible'), (2) Location/time, (3) Style + composition + prop (photorealism, cinematic lighting, shallow DOF; at least two characters visible; full-body framing; negative space on the left; one prop symbolizing the secret). "
+        "Forbidden words: truth, finally, out, shocking, unbelievable, click, thumbnail, camera, caption, title. "
+        "No slogans, no ALL CAPS, no lists, no headings, no dialogue, no exclamations, no questions."
+    )
+    user = (
+        "Story (extract a single best moment; return only the 3 comma-separated clauses):\n\n" + story_text[:5500]
+    )
+    out = chat(
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model_name,
+        temperature=0.5,
+        num_predict=240,
+        options={"num_ctx": 2048},
+    )
+    raw = (out or "").strip()
+    return normalize_scene_prompt(raw, required_clauses=num)
+
+
+def normalize_scene_prompt(raw: str, *, required_clauses: int = 3, default_prop: str = "an open letter on the table") -> str:
+    """Normalize a raw scene text to exactly N comma-separated clauses with required tokens.
+
+    Clause 1: must include 'full-body' and a person token; else replace with a strong default
+    Clause 2: must include a location/time token; else replace with a default night office
+    Clause 3: always enforce full style/composition phrase (photorealism, cinematic lighting, etc.)
+    """
+    # Clean punctuation and split by commas
+    text = (raw or "").replace(";", ",")
+    for ch in [".", "!", "?"]:
+        text = text.replace(ch, "")
+    text = " ".join(text.split())
+    parts = [p.strip(" ,-") for p in text.split(",") if p.strip()]
+    # Pad/trim to required_clauses
+    if len(parts) > required_clauses:
+        parts = parts[:required_clauses]
+    while len(parts) < required_clauses:
+        parts.append("")
+
+    # Heuristics
+    person_tokens = [
+        "man", "woman", "male", "female", "girl", "boy", "husband", "wife", "mother", "father", "couple", "person"
+    ]
+    location_tokens = [
+        "office", "street", "kitchen", "hallway", "bedroom", "car", "parking", "store", "supermarket", "rooftop", "porch", "beach", "park", "night", "dawn", "evening", "morning"
+    ]
+
+    # Clause 1: characters full-body
+    c1 = parts[0].lower()
+    if ("full-body" not in c1) or (not any(tok in c1 for tok in person_tokens)):
+        parts[0] = (
+            "full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions"
+        )
+
+    # Clause 2: location/time
+    c2 = parts[1].lower() if len(parts) > 1 else ""
+    if not any(tok in c2 for tok in location_tokens):
+        parts[1] = "night office with windows facing a glowing city skyline"
+
+    # Clause 3: style/composition/prop (overwrite to ensure consistency)
+    style_clause = (
+        f"photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, {default_prop}"
+    )
+    if len(parts) >= 3:
+        parts[2] = style_clause
+    else:
+        parts.append(style_clause)
+
+    # Return normalized prompt
+    return ", ".join([p.strip(" ,-") for p in parts[:required_clauses]])
+
+
+def rewrite_scene_prompt_to_sentences(
+    scene_prompt: str,
+    *,
+    model_name: str = "llama3.2:3b",
+    num_sentences: int = 5,
+) -> str:
+    num = max(4, min(6, int(num_sentences)))
+    system = (
+        "Turn the scene prompt into EXACTLY "
+        f"{num} concise sentences (10–18 words each) that describe a photorealistic thumbnail moment. "
+        "Cover who (1–2 people), emotion, setting/time, key action/prop, and composition hint. "
+        "No slogans, no ALL CAPS, no questions, no dialogue, no headings, no meta/platform words."
+    )
+    user = "Scene prompt:\n\n" + scene_prompt
+    out = chat(
+        messages=[
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        model=model_name,
+        temperature=0.4,
+        num_predict=260,
+    )
+    return " ".join((out or "").strip().split())

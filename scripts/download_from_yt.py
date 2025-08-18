@@ -142,6 +142,23 @@ def _format_hms(seconds: float) -> str:
     return f"{hh:02d}:{mm:02d}:{ss:02d}"
 
 
+def ffprobe_has_audio_stream(path: pathlib.Path) -> bool | None:
+    """Return True if file has at least one audio stream (None if ffprobe unavailable)."""
+    if not shutil.which('ffprobe'):
+        return None
+    cmd = [
+        'ffprobe', '-v', 'error',
+        '-select_streams', 'a:0',
+        '-show_entries', 'stream=codec_name',
+        '-of', 'default=nokey=1:noprint_wrappers=1', str(path)
+    ]
+    try:
+        out = subprocess.check_output(cmd, stderr=subprocess.STDOUT)
+        return bool(out.decode().strip())
+    except Exception:
+        return False
+
+
 def split_video_equal_parts(in_path: pathlib.Path, parts: int, base_index: int, title: str, author: str, link: str) -> None:
     if parts <= 1:
         return
@@ -197,26 +214,94 @@ def download_with_prompt(
     target_dir = BG_DIR / str(idx)
     target_dir.mkdir(parents=True, exist_ok=True)
     outname   = "video.mp4"
-    outtmpl   = str(target_dir / outname)
 
     # Качество
     heights = collect_available_heights(info)
     chosen_h = height_override if height_override else (prompt_quality(heights) if interactive else None)
+    has_ffmpeg = shutil.which('ffmpeg') is not None
     if chosen_h:
-        fmt = f"bestvideo[height<=?{chosen_h}]+bestaudio/best[height<=?{chosen_h}]"
+        if has_ffmpeg:
+            fmt = (
+                f"bestvideo[height<=?{chosen_h}]+bestaudio/"
+                f"best[height<=?{chosen_h}][acodec!=none][vcodec!=none]/"
+                f"best[ext=mp4][height<=?{chosen_h}][acodec!=none][vcodec!=none]"
+            )
+        else:
+            fmt = (
+                f"best[height<=?{chosen_h}][acodec!=none][vcodec!=none]/"
+                f"best[ext=mp4][height<=?{chosen_h}][acodec!=none][vcodec!=none]"
+            )
     else:
-        fmt = "bestvideo+bestaudio/best"
+        if has_ffmpeg:
+            fmt = (
+                "bestvideo+bestaudio/"
+                "best[acodec!=none][vcodec!=none]/"
+                "best[ext=mp4][acodec!=none][vcodec!=none]"
+            )
+        else:
+            fmt = (
+                "best[acodec!=none][vcodec!=none]/"
+                "best[ext=mp4][acodec!=none][vcodec!=none]"
+            )
 
-    ydl_opts_dl = {
-        "format": fmt,
-        "merge_output_format": "mp4",
-        "outtmpl": outtmpl,
-        "quiet": False,
-    }
+    # Шаблон имени файла и опции с учётом наличия ffmpeg
+    if has_ffmpeg:
+        outtmpl = str(target_dir / outname)
+        ydl_opts_dl = {
+            "format": fmt,
+            "merge_output_format": "mp4",
+            "outtmpl": outtmpl,
+            "quiet": False,
+        }
+    else:
+        outtmpl = str(target_dir / "video.%(ext)s")
+        ydl_opts_dl = {
+            "format": fmt,
+            "outtmpl": outtmpl,
+            "quiet": False,
+        }
 
     print("\n>>> Скачиваем…\n")
     with yt_dlp.YoutubeDL(ydl_opts_dl) as ydl:
         ydl.download([url])
+
+    # Определяем итоговый файл
+    if has_ffmpeg:
+        out_path = target_dir / outname
+    else:
+        # ищем файл вида video.* (кроме .part)
+        candidates = [p for p in target_dir.iterdir() if p.is_file() and p.name.startswith("video.") and not p.name.endswith('.part')]
+        out_path = candidates[0] if candidates else (target_dir / "video.mp4")
+
+    # Проверяем наличие аудиопотока; если нет — повторяем загрузку прогрессивного формата с аудио
+    has_audio = ffprobe_has_audio_stream(out_path)
+    if has_audio is False:
+        print("\n⚠ Похоже, файл без звука. Пробую прогрессивный формат с аудио…\n")
+        try:
+            # удалим предыдущий файл, чтобы не мешал
+            try:
+                out_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            fallback_fmt = (
+                (f"best[height<=?{chosen_h}][ext=mp4][acodec!=none][vcodec!=none]/"
+                 f"best[height<=?{chosen_h}][acodec!=none][vcodec!=none]")
+                if chosen_h else
+                "best[ext=mp4][acodec!=none][vcodec!=none]/best[acodec!=none][vcodec!=none]"
+            )
+            fallback_opts = {
+                "format": fallback_fmt,
+                "outtmpl": str(target_dir / "video.%(ext)s"),
+                "quiet": False,
+            }
+            with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                ydl.download([url])
+            # переопределим out_path
+            candidates2 = [p for p in target_dir.iterdir() if p.is_file() and p.name.startswith("video.") and not p.name.endswith('.part')]
+            if candidates2:
+                out_path = candidates2[0]
+        except yt_dlp.utils.DownloadError as e:
+            print(f"✖ Не удалось перекачать прогрессивный вариант: {e}")
 
     # ---------- атрибуция --------------
     title  = info.get("title", "Unknown title").replace('\n',' ')
@@ -230,14 +315,14 @@ def download_with_prompt(
     # Обрезка начала по желанию
     cut_sec = cut_override_sec if cut_override_sec is not None else (prompt_trim_seconds() if interactive else 0)
     if cut_sec and cut_sec > 0:
-        ffmpeg_trim_start(target_dir / outname, cut_sec)
+        ffmpeg_trim_start(out_path, cut_sec)
 
     # Разбиение на части (если задано)
     parts = parts_override if parts_override is not None else 1
     if parts and parts > 1:
-        split_video_equal_parts(target_dir / outname, parts, idx, title, author, link)
+        split_video_equal_parts(out_path, parts, idx, title, author, link)
     else:
-        print(f"\n✔ Скачано в {target_dir.name}\\{outname}")
+        print(f"\n✔ Скачано в {target_dir.name}\\{out_path.name}")
         print(f"✓ Запись добавлена в {ATTR_FILE.name}")
 
 # ---------- entry point ---------------------------------------------------

@@ -63,9 +63,9 @@ def read_info_hook(project_dir: Path) -> Tuple[Optional[str], Optional[str]]:
         return None, None
     hook, highlight = None, None
     for line in content.splitlines():
-        if line.lower().startswith("thumbnail_hook:"):
+        if line.lower().startswith("video_title:"):
             hook = line.split(":", 1)[1].strip()
-        elif line.lower().startswith("thumbnail_highlight:"):
+        elif line.lower().startswith("thumbnail_scene:"):
             highlight = line.split(":", 1)[1].strip()
     return hook, highlight
 
@@ -168,7 +168,7 @@ def main() -> None:
         raise SystemExit(f"Story not found: {story_path}")
     story_text = story_path.read_text(encoding="utf-8", errors="ignore")
 
-    # Prefer hook/highlight from info.txt if present; else generate
+    # Prefer title/scene from info.txt if present; else generate
     hook, highlight = read_info_hook(project_dir)
     if not hook:
         hook, highlight = make_hook_with_llm(story_text)
@@ -208,7 +208,7 @@ def main() -> None:
         "--out",
         os.fspath(out_path),
     ]
-    # Мы намеренно не рендерим текст сейчас; при необходимости можно включить ниже
+    # Если нужно отрисовать текст поверх — используйте title как hook, а scene — как фон
     # if highlight:
     #     cmd.extend(["--highlight", highlight])
 

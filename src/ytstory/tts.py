@@ -119,24 +119,56 @@ def synthesize_chunks(
     chunks_list = list(chunks)
     total = len(chunks_list)
 
+    # Validate reference voice path early; if missing or unreadable, fall back to no speaker_wav
+    speaker_wav_path: Optional[str] = speaker_wav
+    try:
+        if speaker_wav_path:
+            p = speaker_wav_path
+            if not os.path.isabs(p):
+                p = os.path.join(os.getcwd(), p)
+            if not os.path.isfile(p):
+                speaker_wav_path = None
+            else:
+                speaker_wav_path = p
+    except Exception:
+        speaker_wav_path = None
+
     for idx, chunk in enumerate(chunks_list, start=1):
         # Build kwargs depending on availability
         tts_kwargs = {"text": chunk}
         if language is not None:
             tts_kwargs["language"] = language
-        if speaker_wav:
-            tts_kwargs["speaker_wav"] = speaker_wav
+        if speaker_wav_path:
+            tts_kwargs["speaker_wav"] = speaker_wav_path
         if speaker:
             tts_kwargs["speaker"] = speaker
         try:
             wav_any = tts.tts(**tts_kwargs)  # type: ignore[no-any-return]
-        except TypeError as e:
+        except TypeError:
             # Some single-language models don't accept 'language' kw
             if "language" in tts_kwargs:
                 tts_kwargs.pop("language", None)
                 wav_any = tts.tts(**tts_kwargs)  # type: ignore[no-any-return]
             else:
                 raise
+        except Exception:
+            # If reference voice caused an error (e.g., unreadable file), drop it and retry
+            if "speaker_wav" in tts_kwargs:
+                try:
+                    tts_kwargs.pop("speaker_wav", None)
+                    wav_any = tts.tts(**tts_kwargs)  # type: ignore[no-any-return]
+                except Exception:
+                    # final fallback: try with only text
+                    try:
+                        wav_any = tts.tts(text=chunk)
+                    except Exception:
+                        wav_any = np.zeros(1, dtype=np.float32)
+            else:
+                # final fallback when no speaker_wav: try minimal args
+                try:
+                    wav_any = tts.tts(text=chunk)
+                except Exception:
+                    wav_any = np.zeros(1, dtype=np.float32)
         # Convert and validate waveform
         wav = np.asarray(wav_any, dtype=np.float32).flatten()
         # If returned audio is empty or near-silent, try fallbacks to avoid silent outputs

@@ -28,7 +28,6 @@ dist/
 wheels/
 
 # Project outputs & large assets
-final/
 Library/
 .cache/huggingface/
 

@@ -262,8 +262,23 @@ def measure_word(word: str, font_path: str, size: int, stroke: int = 0) -> Tuple
 
 
 def generate_subtitles(audio_path: str, model_size: str = "small", device_preference: str = "auto"):
+    # Allow overriding model size via env for performance (e.g., tiny/base)
+    try:
+        import os as _os_env
+        env_size = (_os_env.getenv("YT_WHISPER_MODEL_SIZE") or "").strip()
+        if env_size:
+            model_size = env_size
+        # By default keep word-level timestamps ON for accurate animated subtitles
+        use_word_ts = (_os_env.getenv("YT_USE_WORD_TIMESTAMPS", "1").strip().lower() in ("1", "true", "yes", "y"))
+    except Exception:
+        use_word_ts = True
     model = _get_whisper_model(model_size=model_size, device_preference=device_preference)
-    out, subs = model.transcribe(audio_path, word_timestamps=True), []
+    out, subs = model.transcribe(
+        audio_path,
+        word_timestamps=use_word_ts,
+        condition_on_previous_text=False,
+        temperature=0.0,
+    ), []
     for seg in out["segments"]:
         s0, s1 = seg["start"], seg["end"]
         if s1 <= s0:
@@ -541,6 +556,7 @@ def build_video(
     zoom_bg: float = 1.0,
     zoom_eff: float = 1.0,
     prefer_cpu_filters: bool = False,
+    bg_audio_mix_ratio: Optional[float] = None,
 ) -> None:
     t_start = time.time()
     # Prefer normalized 720p assets if present to avoid repeated rescaling
@@ -581,8 +597,24 @@ def build_video(
         return src_file
 
     background_dir = _maybe_normalized_dir(background_dir, "videos")
+    # Try to resolve original (non-normalized) background dir for audio probing
+    def _raw_background_dir(norm_dir: str) -> str:
+        try:
+            abs_src = os.path.abspath(norm_dir)
+            assets_root = os.path.abspath(os.path.join(PROJECT_ROOT, "assets"))
+            if abs_src.startswith(assets_root):
+                rel = os.path.relpath(abs_src, assets_root).replace("\\", "/")
+                parts = rel.split("/")
+                if parts and parts[0] == "videos_720p":
+                    raw = os.path.join(assets_root, "videos", *parts[1:])
+                    if os.path.isdir(raw):
+                        return raw
+        except Exception:
+            pass
+        return norm_dir
+    raw_bg_dir = _raw_background_dir(background_dir)
     effect_path = _maybe_normalized_file(effect_path, "effects")
-    # Audio
+    # Audio (primary narration)
     audio_clip = AudioFileClip(audio_path)
     a_dur = audio_clip.duration
     if max_duration_sec is not None:
@@ -619,37 +651,122 @@ def build_video(
     except Exception:
         pass
 
+    # Optional: pre-mix background audio under narration for uniqueness
+    mixed_audio_path = None  # type: Optional[str]
+    try:
+        if bg_audio_mix_ratio is not None and float(bg_audio_mix_ratio) > 0.0:
+            try:
+                def _pick_bg_audio_source() -> Optional[str]:
+                    # 1) chosen background file
+                    if chosen:
+                        # try normalized path first, then raw counterpart
+                        cand_norm = os.path.join(background_dir, chosen[0])
+                        cand_raw = os.path.join(raw_bg_dir, chosen[0])
+                        for cand in (cand_norm, cand_raw):
+                            if os.path.isfile(cand):
+                                with VideoFileClip(cand) as clip:
+                                    if clip.audio is not None and clip.audio.duration > 0.01:
+                                        return cand
+                    # 2) any other background file with audio (raw first, then normalized)
+                    for dir_try in (raw_bg_dir, background_dir):
+                        for v in os.listdir(dir_try):
+                            p = os.path.join(dir_try, v)
+                            if os.path.isfile(p) and v.lower().endswith((".mp4", ".mov", ".avi")):
+                                try:
+                                    with VideoFileClip(p) as clip:
+                                        if clip.audio is not None and clip.audio.duration > 0.01:
+                                            return p
+                                except Exception:
+                                    pass
+                    # 3) effect file as a last resort
+                    try:
+                        if os.path.isfile(effect_path):
+                            with VideoFileClip(effect_path) as clip:
+                                if clip.audio is not None and clip.audio.duration > 0.01:
+                                    return effect_path
+                    except Exception:
+                        pass
+                    return None
+
+                src = _pick_bg_audio_source()
+                if src is not None:
+                    with VideoFileClip(src) as _bg_src_clip:
+                        bg_a = _bg_src_clip.audio
+                        if bg_a is not None and audio_clip is not None:
+                            rep = int(a_dur / max(0.001, bg_a.duration)) + 1
+                            from moviepy.audio.AudioClip import concatenate_audioclips as _concat_a
+                            tiled = _concat_a([bg_a] * max(1, rep)).subclip(0, a_dur)
+                            bg_scaled = tiled.volumex(max(0.0, min(1.0, float(bg_audio_mix_ratio))))
+                            from moviepy.audio.AudioClip import CompositeAudioClip as _CompA  # type: ignore
+                            comp = _CompA([audio_clip, bg_scaled]).set_duration(a_dur)
+                            mixed_audio_path = os.path.join(project_dir or os.path.dirname(output_path), "_audio_mixed.wav")
+                            # ensure mono 24k to match TTS if needed
+                            comp.write_audiofile(mixed_audio_path, fps=24000, codec="pcm_s16le", nbytes=2, buffersize=2000, verbose=False, logger=None)
+                            try:
+                                audio_clip.close()
+                            except Exception:
+                                pass
+                            # Reload mixed track and boost a little to avoid accidental near-silence
+                            audio_clip = AudioFileClip(mixed_audio_path).volumex(1.0)
+                # else: no audio source found → skip mix silently
+            except Exception:
+                # do not fail render if mix fails
+                mixed_audio_path = None
+    except Exception:
+        mixed_audio_path = None
+
     # Prepare to apply overlay effect later via ffmpeg (GPU) for speed
     if not os.path.isfile(effect_path):
         raise FileNotFoundError(f"Effect not found: {effect_path}")
 
+    # Determine effect opacity (0..1). Prefer explicit info from project_dir if available.
+    effect_opacity = None  # type: Optional[float]
+    try:
+        if project_dir is not None:
+            from ytstory.status import read_info  # type: ignore
+            info = read_info(project_dir)
+            raw = (info.get("fx_effect_opacity") or info.get("effect_opacity") or "").strip()
+            if raw:
+                try:
+                    effect_opacity = float(raw)
+                except Exception:
+                    effect_opacity = None
+    except Exception:
+        effect_opacity = None
+    if effect_opacity is None:
+        effect_opacity = 0.3
+    try:
+        effect_opacity = max(0.0, min(1.0, float(effect_opacity)))
+    except Exception:
+        effect_opacity = 0.3
+    op_str = f"{effect_opacity:.3f}"
+
+    # Optional: disable overlay effect entirely (env or info)
+    disable_overlay = False
+    try:
+        env_flag = os.getenv("YT_DISABLE_OVERLAY", "").strip().lower()
+        if env_flag in ("1", "true", "yes", "y"):
+            disable_overlay = True
+    except Exception:
+        pass
+    try:
+        if project_dir is not None:
+            from ytstory.status import read_info  # type: ignore
+            meta_flag = (read_info(project_dir).get("fx_disable_overlay") or "").strip().lower()
+            if meta_flag in ("1", "true", "yes", "y"):
+                disable_overlay = True
+    except Exception:
+        pass
+
     # Subtitles
     ass_path = None
     t_subs_start = time.time()
-    if subtitle_mode == "ass":
-        # Generate word-aligned groups (~5 words) once and build ASS from them
-        subs_data = generate_subtitles(audio_path, model_size="small", device_preference="cuda")
-        ass_path = os.path.join(project_dir or os.path.dirname(output_path), "subs.ass")
-        write_ass_from_subs(
-            subs_data=subs_data,
-            ass_path=ass_path,
-            font_path=font_path,
-            font_size=46,
-            primary_rgb=(255, 255, 255),
-            secondary_rgb=highlight_color,
-            outline_rgb=(0, 0, 0),
-            outline_px=1,
-            shadow_px=0,
-            align=2,
-            play_res_x=1280,
-            play_res_y=720,
-        )
-    elif subtitle_mode == "animated":
+    if subtitle_mode == "animated":
         # Вернуть анимированные сабы (MoviePy) — используем word-level данные и SubtitlesClip
         subs_data = generate_subtitles(audio_path, model_size="small", device_preference="cuda")
-    elif subtitle_mode == "default":
-        # Simple non-animated segments
-        simple_segments = generate_segments_simple(audio_path, model_size="small", device_preference="cuda")
+    else:
+        # Фиксируем только animated; для прочих режимов не генерируем сабы
+        subs_data = []
     t_subs_end = time.time()
     # suppress subtitle timing print in quiet mode and in render worker output
 
@@ -658,11 +775,13 @@ def build_video(
     def factory(pack):
         # one-line fallback
         if isinstance(pack, str):
-            return TextClip(pack, font=font_name_from_path(font_path), fontsize=80, color="white", method="label")
+            # Use explicit font file path to avoid relying on system-installed font names
+            return TextClip(pack, font=font_path, fontsize=80, color="white", method="label")
 
         subtitle_text, words, w_times, seg_s, seg_e = pack
         fs = 60
-        font = font_name_from_path(font_path)
+        # Use full font file path to enforce per-variant font selection
+        font = font_path
         sw, stroke_c = 2, "black"
         hl_color = highlight_color
         max_w, line_h = bg.w * 0.9, fs * 1.25
@@ -749,31 +868,13 @@ def build_video(
 
         return CompositeVideoClip(bg_clips + txt_clips, size=(int(max_w), int(y)))
 
-    if ass_path is not None:
-        final = None  # No MoviePy export for ASS path (we'll use ffmpeg one-pass below)
-    elif subtitle_mode == "animated":
+    if subtitle_mode == "animated":
         subtitles = (
             SubtitlesClip(subs_data, factory)
             .set_position(("center", "center"))
             .set_duration(a_dur)
         )
         final = CompositeVideoClip([bg.set_audio(audio_clip), subtitles]).set_duration(a_dur)
-    elif subtitle_mode == "default":
-        # Plain text, no animations; use a fast TextClip per segment
-        def simple_factory(txt: str):
-            return TextClip(
-                txt,
-                font=font_name_from_path(font_path),
-                fontsize=56,
-                color="white",
-                stroke_color="black",
-                stroke_width=2,
-                method="label",
-            )
-        subs_clip = SubtitlesClip(simple_segments, lambda txt: simple_factory(txt))
-        # Центр экрана (как раньше просил)
-        subs_clip = subs_clip.set_position(("center", "center"))
-        final = CompositeVideoClip([bg.set_audio(audio_clip), subs_clip])
     else:
         # no subtitles; effect later via ffmpeg
         final = CompositeVideoClip([bg.set_audio(audio_clip)])
@@ -806,121 +907,22 @@ def build_video(
                 final.close()
             except Exception:
                 pass
+        # If overlay disabled: use base video as final and return immediately
+        if disable_overlay:
+            try:
+                os.replace(base_path, output_path)
+            except Exception:
+                import shutil as _sh
+                _sh.copyfile(base_path, output_path)
+            if not quiet:
+                print("Overlay disabled → using base_no_effect as final output")
+            return
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     # Prefer NVENC encode for speed; fallback to CPU x264
     # Не завязываемся на torch.cuda.is_available(): пробуем NVENC всегда, при ошибке откатываемся
     use_nvenc = True
 
-    # If ASS path (also for converted 'animated'), skip MoviePy export and do single-pass ffmpeg compose
-    if ass_path is not None:
-        # Honor max_duration (use trimmed audio if needed)
-        audio_input = audio_path
-        temp_audio = None
-        if max_duration_sec is not None:
-            # a_dur already reflects clamp; trim audio to exactly a_dur seconds
-            temp_audio = os.path.join(project_dir or os.path.dirname(output_path), "_audio_cut.wav")
-            subprocess.run([
-                "ffmpeg", "-y",
-                "-i", audio_path,
-                "-t", f"{a_dur:.3f}",
-                "-acodec", "pcm_s16le", "-ar", "24000", "-ac", "1",
-                temp_audio,
-            ], check=True)
-            audio_input = temp_audio
-        # Inputs: 0=effect (loop), 1=background (loop), 2=audio (story), subtitles from ass_path
-        eff_arg = effect_path.replace("\\", "/")
-        # Choose a background source (first clip) and loop it
-        bg_src = os.path.join(background_dir, vids[0]).replace("\\", "/")
-        try:
-            rel_ass = os.path.relpath(ass_path, PROJECT_ROOT).replace("\\", "/")
-        except Exception:
-            rel_ass = ass_path.replace("\\", "/")
-        fonts_dir_rel = "assets/fonts"
-
-        vcodec = "h264_nvenc" if use_nvenc else "libx264"
-        preset = "p1" if use_nvenc else "ultrafast"
-        rate_flag = "-cq" if use_nvenc else "-crf"
-        rate_val = "23"
-
-        # Build optional mirror/zoom chains
-        zb = max(1.0, float(zoom_bg))
-        ze = max(1.0, float(zoom_eff))
-        zwb_w, zwb_h = int(1280 * zb), int(720 * zb)
-        zwe_w, zwe_h = int(1280 * ze), int(720 * ze)
-        bg_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=%d:%d:interp_algo=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720:exact=1" % (zwb_w, zwb_h)
-        eff_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=%d:%d:interp_algo=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720:exact=1" % (zwe_w, zwe_h)
-        if mirror_bg:
-            bg_ops_gpu = "hflip," + bg_ops_gpu
-        if mirror_eff:
-            eff_ops_gpu = "hflip," + eff_ops_gpu
-        bg_ops_gpu += ",hwdownload,format=nv12"
-        eff_ops_gpu += ",hwdownload,format=nv12,lutyuv=y='if(lt(val,50),0,val)',eq=contrast=1.25:brightness=0.02"
-        gpu_filter_complex = (
-            f"[1:v]{bg_ops_gpu}[bg];"
-            f"[0:v]{eff_ops_gpu}[eff];"
-            "[bg][eff]blend=all_mode=lighten:all_opacity=0.3:shortest=1,subtitles=%s:fontsdir=%s[v]" % (rel_ass, fonts_dir_rel)
-        )
-        bg_ops_cpu = "scale=%d:%d:flags=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720:exact=1,format=yuv420p" % (zwb_w, zwb_h)
-        eff_ops_cpu = "scale=%d:%d:flags=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720:exact=1,format=yuv420p,lutyuv=y='if(lt(val,50),0,val)',eq=contrast=1.25:brightness=0.02" % (zwe_w, zwe_h)
-        if mirror_bg:
-            bg_ops_cpu = "hflip," + bg_ops_cpu
-        if mirror_eff:
-            eff_ops_cpu = "hflip," + eff_ops_cpu
-        cpu_filter_complex = (
-            f"[1:v]{bg_ops_cpu}[bg];"
-            f"[0:v]{eff_ops_cpu}[eff];"
-            "[bg][eff]blend=all_mode=lighten:all_opacity=0.3:shortest=1,subtitles=%s:fontsdir=%s[v]" % (rel_ass, fonts_dir_rel)
-        )
-
-        def _run_onepass(use_gpu_filters: bool) -> None:
-            flt = gpu_filter_complex if use_gpu_filters else cpu_filter_complex
-            cmd = ["ffmpeg", "-y"]
-            if quiet:
-                cmd += ["-v", "error", "-hide_banner"]
-            # Robust path: no cuvid; push frames to GPU via hwupload_cuda inside filters
-            cmd += ["-stream_loop", "-1", "-i", eff_arg]
-            cmd += ["-stream_loop", "-1", "-i", bg_src]
-            cmd += [
-                "-i", audio_input,
-                "-filter_complex", flt,
-                "-map", "[v]", "-map", "2:a",
-                "-c:v", vcodec, "-preset", preset, rate_flag, rate_val,
-                "-rc-lookahead", "20", "-spatial_aq", "1", "-temporal_aq", "1", "-aq-strength", "8",
-                "-pix_fmt", "yuv420p",
-                "-c:a", "aac",
-                "-shortest", "-movflags", "+faststart",
-            ]
-            # Clamp duration in test mode
-            if max_duration_sec is not None:
-                cmd += ["-t", f"{a_dur:.3f}"]
-            cmd += [
-                output_path,
-            ]
-            subprocess.run(cmd, check=True)
-
-        t_ffmpeg_start = time.time()
-        try:
-            if prefer_cpu_filters:
-                _run_onepass(False)
-            else:
-                _run_onepass(True)
-        except Exception:
-            try:
-                _run_onepass(False)
-            except Exception as e:
-                raise SystemExit(f"ffmpeg one-pass ASS compose failed: {e}")
-        t_ffmpeg_end = time.time()
-        if not quiet:
-            print(f"Final compose time: {t_ffmpeg_end - t_ffmpeg_start:.1f}s")
-        if temp_audio and os.path.isfile(temp_audio):
-            try:
-                os.remove(temp_audio)
-            except Exception:
-                pass
-        t_end = time.time()
-        if not quiet:
-            print(f"Render time (video only): {t_end - t_start:.1f}s")
-        return
+    # ASS-путь удалён: всегда идём по MoviePy → ffmpeg overlay пути ниже
 
     # Overlay effect via ffmpeg (GPU if available), then optional ASS
     eff_arg = effect_path.replace("\\", "/")
@@ -936,24 +938,43 @@ def build_video(
     # Optional transforms for effect overlay path (base is pre-rendered MoviePy clip)
     ze = max(1.0, float(zoom_eff))
     zwe_w, zwe_h = int(1280 * ze), int(720 * ze)
-    base_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=1280:720:interp_algo=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720:exact=1,hwdownload,format=nv12"
-    eff_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=%d:%d:interp_algo=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720:exact=1" % (zwe_w, zwe_h)
+    base_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=1280:720:interp_algo=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720,hwdownload,format=nv12"
+    eff_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=%d:%d:interp_algo=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720" % (zwe_w, zwe_h)
     if mirror_eff:
         eff_ops_gpu = "hflip," + eff_ops_gpu
-    eff_ops_gpu += ",hwdownload,format=nv12,lutyuv=y='if(lt(val,50),0,val)',eq=contrast=1.25:brightness=0.02"
+    eff_ops_gpu += ",hwdownload,format=nv12,lutyuv=y='if(lt(val,50),0,val)'"
+    # Subtle contrast/brightness for two-pass path as well
+    contrast_factor2 = 1.0
+    try:
+        if project_dir is not None:
+            from ytstory.status import read_info  # type: ignore
+            meta3 = read_info(project_dir)
+            rawc2 = (meta3.get("fx_contrast") or "").strip()
+            if rawc2:
+                contrast_factor2 = float(rawc2)
+    except Exception:
+        contrast_factor2 = 1.0
+    try:
+        contrast_factor2 = max(0.99, min(1.01, float(contrast_factor2)))
+    except Exception:
+        contrast_factor2 = 1.0
+    bright_comp2 = 0.00 if abs(contrast_factor2 - 1.0) < 1e-3 else (0.004 * (1.0 - 1.0/contrast_factor2))
+    eq_chain2 = f"eq=saturation=1.02:contrast={contrast_factor2:.4f}:brightness={bright_comp2:.4f}"
     gpu_filter_complex = (
         f"[1:v]{base_ops_gpu}[base];"
         f"[0:v]{eff_ops_gpu}[eff];"
-        "[base][eff]blend=all_mode=lighten:all_opacity=0.3:shortest=1[v]"
+        f"[base]format=yuv444p[ba4];[eff]format=yuv444p[ef4];"
+        f"[ba4][ef4]blend=c0_expr='(1-{op_str})*A+{op_str}*if(gt(B,A),B,A)':c1_expr='A':c2_expr='A':shortest=1,format=yuv420p,fade=t=in:st=0:d=2[v]"
     )
-    base_ops_cpu = "scale=1280:720:flags=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720:exact=1,format=yuv420p"
-    eff_ops_cpu = "scale=%d:%d:flags=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720:exact=1,format=yuv420p,lutyuv=y='if(lt(val,50),0,val)',eq=contrast=1.25:brightness=0.02" % (zwe_w, zwe_h)
+    base_ops_cpu = "scale=1280:720:flags=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720,format=yuv420p"
+    eff_ops_cpu = "scale=%d:%d:flags=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720,format=yuv420p,lutyuv=y='if(lt(val,50),0,val)'" % (zwe_w, zwe_h)
     if mirror_eff:
         eff_ops_cpu = "hflip," + eff_ops_cpu
     cpu_filter_complex = (
         f"[1:v]{base_ops_cpu}[base];"
         f"[0:v]{eff_ops_cpu}[eff];"
-        "[base][eff]blend=all_mode=lighten:all_opacity=0.3:shortest=1[v]"
+        f"[base]format=yuv444p[ba4c];[eff]format=yuv444p[ef4c];"
+        f"[ba4c][ef4c]blend=c0_expr='(1-{op_str})*A+{op_str}*if(gt(B,A),B,A)':c1_expr='A':c2_expr='A':shortest=1,format=yuv420p,fade=t=in:st=0:d=2[v]"
     )
 
     def _run_ffmpeg(vcodec_name: str, preset_name: str, rate_switch: str, rate_value: str, use_gpu_filters: bool) -> None:
@@ -968,18 +989,54 @@ def build_video(
             "-stream_loop", "-1", "-i", eff_arg,
             "-i", base_path,
         ]
-        cmd += [
-            "-filter_complex", flt,
-            "-map", "[v]", "-map", "1:a?",
-            "-c:v", vcodec_name, "-preset", preset_name, rate_switch, rate_value,
-            "-rc-lookahead", "20", "-spatial_aq", "1", "-temporal_aq", "1", "-aq-strength", "8",
-            "-pix_fmt", "yuv420p",
-            "-c:a", "aac",
-            "-movflags", "+faststart",
-            "-shortest",
-            output_path,
-        ]
-        subprocess.run(cmd, check=True)
+        # Optionally add bg audio as separate input and amix it with base audio
+        use_amix = False
+        try:
+            cand_fallback = None
+            if chosen:
+                p_raw = os.path.join(raw_bg_dir, chosen[0])
+                p_norm = os.path.join(background_dir, chosen[0])
+                cand_fallback = p_raw if os.path.isfile(p_raw) else (p_norm if os.path.isfile(p_norm) else None)
+            use_amix = (cand_fallback is not None) and (mixed_audio_path is None) and (bg_audio_mix_ratio is not None) and (float(bg_audio_mix_ratio) > 0.0)
+        except Exception:
+            use_amix = False
+        if use_amix:
+            cmd_amix = cmd[:]
+            # insert extra input
+            cmd_amix += ["-stream_loop", "-1", "-i", cand_fallback]  # index 2
+            # build combined filter_complex string (append audio chain)
+            a_vol_main = 1.0
+            try:
+                a_vol_bg = max(0.0, min(5.0, float(bg_audio_mix_ratio)))
+            except Exception:
+                a_vol_bg = 1.0
+            flt2 = flt + f";[1:a]volume={a_vol_main:.3f}[a1];[2:a]volume={a_vol_bg:.3f}[a2];[a1][a2]amix=inputs=2:duration=first:dropout_transition=0[aout]"
+            cmd_amix += [
+                "-filter_complex", flt2,
+                "-map", "[v]", "-map", "[aout]",
+                "-c:v", vcodec_name, "-preset", preset_name, rate_switch, rate_value,
+                "-rc-lookahead", "20", "-spatial_aq", "1", "-temporal_aq", "1", "-aq-strength", "8",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-movflags", "+faststart",
+                "-shortest",
+                output_path,
+            ]
+            subprocess.run(cmd_amix, check=True)
+            return
+        else:
+            cmd += [
+                "-filter_complex", flt,
+                "-map", "[v]", "-map", "1:a?",
+                "-c:v", vcodec_name, "-preset", preset_name, rate_switch, rate_value,
+                "-rc-lookahead", "20", "-spatial_aq", "1", "-temporal_aq", "1", "-aq-strength", "8",
+                "-pix_fmt", "yuv420p",
+                "-c:a", "aac",
+                "-movflags", "+faststart",
+                "-shortest",
+                output_path,
+            ]
+            subprocess.run(cmd, check=True)
 
     t_ffmpeg_start = time.time()
     try:
@@ -1298,6 +1355,16 @@ def main() -> int:
         f.write(f"Highlight color: {hl_color}\n")
         f.write(f"LLM model: {model_name}\n")
         f.write("TTS model: tts_models/multilingual/multi-dataset/xtts_v2\n")
+        # Generate scene description 4–6 sentences + CTR alternatives
+        try:
+            best_prompt, all_prompts = story_gen.generate_clickable_thumbnail_scenes(story_text, model_name=model_name, num_options=3)
+            scene_summary = story_gen.extract_thumbnail_scene_sentences(story_text, model_name=model_name, num_sentences=5)
+            if scene_summary:
+                f.write(f"thumbnail_scene: {scene_summary}\n")
+            if all_prompts:
+                f.write("thumbnail_scene_alternatives: " + " | ".join(all_prompts) + "\n")
+        except Exception:
+            pass
 
     print("All done.")
     print(f"Folder: {project_dir}")

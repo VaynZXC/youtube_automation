@@ -54,15 +54,15 @@ def render_vertical(
         return core
 
     bg_gpu = _ops_gpu(zwb_w, zwb_h, mirror_bg)
-    eff_gpu = _ops_gpu(zwe_w, zwe_h, mirror_eff) + ",lutyuv=y='if(lt(val,50),0,val)',eq=contrast=1.25:brightness=0.02"
+    eff_gpu = _ops_gpu(zwe_w, zwe_h, mirror_eff) + ",lutyuv=y='if(lt(val,50),0,val)'"
     bg_cpu = _ops_cpu(zwb_w, zwb_h, mirror_bg)
-    eff_cpu = _ops_cpu(zwe_w, zwe_h, mirror_eff) + ",lutyuv=y='if(lt(val,50),0,val)',eq=contrast=1.25:brightness=0.02"
+    eff_cpu = _ops_cpu(zwe_w, zwe_h, mirror_eff) + ",lutyuv=y='if(lt(val,50),0,val)'"
 
     def _one_pass(use_gpu: bool) -> None:
         flt = (
             f"[1:v]{bg_gpu if use_gpu else bg_cpu}[bg];"
             f"[0:v]{eff_gpu if use_gpu else eff_cpu}[eff];"
-            + ("[bg][eff]blend=all_mode=lighten:all_opacity=0.3:shortest=1" if not ass_path else f"[bg][eff]blend=all_mode=lighten:all_opacity=0.3:shortest=1,subtitles={ass_path.replace('\\','/')}:fontsdir=assets/fonts")
+            + ("[bg][eff]blend=all_mode=lighten:all_opacity=%s:shortest=1,fade=t=in:st=0:d=2" if not ass_path else f"[bg][eff]blend=all_mode=lighten:all_opacity=%s:shortest=1,subtitles={ass_path.replace('\\','/')}:fontsdir=assets/fonts,fade=t=in:st=0:d=2")
             + "[v]"
         )
         cmd = [
@@ -70,11 +70,33 @@ def render_vertical(
         ]
         if quiet:
             cmd += ["-v", "error", "-hide_banner"]
+        # Read per-project opacity from info (if rendering from a project folder path)
+        opacity = None
+        try:
+            proj_dir = os.path.dirname(output_path)
+            info_path = os.path.join(proj_dir, "info.txt")
+            if os.path.isfile(info_path):
+                meta = read_info(proj_dir)
+                raw = (meta.get("fx_effect_opacity") or meta.get("effect_opacity") or "").strip()
+                if raw:
+                    try:
+                        opacity = float(raw)
+                    except Exception:
+                        opacity = None
+        except Exception:
+            opacity = None
+        if opacity is None:
+            opacity = 0.3
+        try:
+            opacity = max(0.0, min(1.0, float(opacity)))
+        except Exception:
+            opacity = 0.3
+
         cmd += [
             "-stream_loop", "-1", "-i", eff,
             "-stream_loop", "-1", "-i", bg,
             "-i", audio_path,
-            "-filter_complex", flt,
+            "-filter_complex", (flt % (f"{opacity:.3f}",)),
             "-map", "[v]", "-map", "2:a",
             "-c:v", vcodec, "-preset", preset, rate_flag, rate_val,
             "-rc-lookahead", "20", "-spatial_aq", "1", "-temporal_aq", "1", "-aq-strength", "8",

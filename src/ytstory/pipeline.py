@@ -7,7 +7,12 @@ from typing import Optional, List, Tuple
 
 import numpy as np
 
-from .story import generate_outline, stream_section
+from .story import (
+    generate_outline,
+    stream_section,
+    generate_clickable_thumbnail_scenes,
+    extract_thumbnail_scene_sentences,
+)
 from .tts import load_tts_model, synthesize_chunks, write_wav
 
 # Ensure project root on sys.path to import top-level utilities (make_full_video)
@@ -131,6 +136,55 @@ class AsyncPipeline:
         story_path = os.path.join(self.project_dir, "story.txt")
         self.story_txt_path = story_path
         await asyncio.to_thread(self._write_story_full, story_path, "\n\n".join(parts) + "\n")
+        # Early write of thumbnail scene into info.txt right after story creation
+        try:
+            full_text = "\n\n".join(parts) + "\n"
+            # Use keyword args because function enforces keyword-only parameters
+            def _gen_all():
+                best, allp = generate_clickable_thumbnail_scenes(
+                    full_text, model_name=self.cfg.llm_model, num_options=3
+                )
+                summary = extract_thumbnail_scene_sentences(
+                    full_text, model_name=self.cfg.llm_model, num_sentences=3
+                )
+                return best, allp, summary
+            best_scene, all_scenes, scene_summary = await asyncio.to_thread(_gen_all)
+            info_path = os.path.join(self.project_dir, "info.txt")
+            def _append_info():
+                with open(info_path, "a", encoding="utf-8") as f:
+                    if scene_summary:
+                        f.write(f"thumbnail_scene: {scene_summary}\n")
+                    if all_scenes:
+                        f.write("thumbnail_scene_alternatives: " + " | ".join(all_scenes) + "\n")
+            await asyncio.to_thread(_append_info)
+        except Exception:
+            pass
+        # If Leonardo key exists, auto-generate thumbnail
+        try:
+            api_key = os.getenv("LEONARDO_API_KEY")
+            if api_key and scene_summary:
+                # Lazy import to avoid heavy deps when key is absent
+                from scripts.make_thumbnail_leonardo import (
+                    leonardo_generate_photoreal,
+                    leonardo_poll_generation,
+                    _download_first_image,
+                )
+                prompt_for_img = scene_summary
+                gen_id = await asyncio.to_thread(
+                    leonardo_generate_photoreal,
+                    api_key,
+                    prompt_for_img,
+                    1024,
+                    576,
+                    "CINEMATIC",
+                )
+                data = await asyncio.to_thread(leonardo_poll_generation, api_key, gen_id)
+                from PIL import Image  # ensure available
+                img = await asyncio.to_thread(_download_first_image, data)
+                out_path = os.path.join(self.project_dir, "thumbnail.png")
+                await asyncio.to_thread(img.save, out_path)
+        except Exception:
+            pass
         # signal end of text
         await self.text_queue.put(None)
         t.done()
