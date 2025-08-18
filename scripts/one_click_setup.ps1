@@ -59,6 +59,49 @@ function Install-PythonFromWeb {
     }
 }
 
+function Test-PyHasVersion($pyLauncher, $ver) {
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $pyLauncher
+        $psi.Arguments = ("-" + $ver + " -c \"import sys;print('ok')\"")
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $p = New-Object System.Diagnostics.Process
+        $p.StartInfo = $psi
+        [void]$p.Start()
+        $out = $p.StandardOutput.ReadToEnd()
+        $p.WaitForExit()
+        return ($p.ExitCode -eq 0)
+    } catch { return $false }
+}
+
+function Find-Python311Exe {
+    # 1) PATH
+    $pex = Resolve-Exe "python.exe"
+    if ($pex) {
+        try {
+            $v = & $pex -c "import sys;print(f'{sys.version_info[0]}.{sys.version_info[1]}')" 2>$null
+            if ($LASTEXITCODE -eq 0 -and $v.Trim() -eq '3.11') { return $pex }
+        } catch {}
+    }
+    # 2) Typical per-user install
+    $userRoot = Join-Path $env:LOCALAPPDATA 'Programs/Python'
+    if (Test-Path $userRoot) {
+        $cands = Get-ChildItem -Path $userRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'Python311*' -or $_.Name -like 'Python3*' }
+        foreach ($d in $cands) {
+            $cand = Join-Path $d.FullName 'python.exe'
+            if (Test-Path $cand) { return $cand }
+        }
+    }
+    # 3) Program Files
+    foreach ($p in @('C:/Program Files/Python311/python.exe','C:/Python311/python.exe')) {
+        if (Test-Path $p) { return $p }
+    }
+    return $null
+}
+
 function Ensure-FFmpeg {
     $ff = Resolve-Exe "ffmpeg.exe"
     if ($ff) {
@@ -185,30 +228,49 @@ $python = Join-Path $RepoRoot "myenv\Scripts\python.exe"
 if (-not (Test-Path $python)) {
     Write-Warn 'myenv not found - creating .venv and installing dependencies'
     $py = Resolve-Exe "py.exe"
+    if (-not (Test-PyHasVersion $py '3.11')) { $py = $null }
     if (-not $py) {
         if ($script:HAS_WINGET) {
             Write-Info 'Installing Python 3.11 via winget'
             Ensure-Package -id "Python.Python.3.11" -name "Python 3.11"
             $py = Resolve-Exe "py.exe"
+            if (-not (Test-PyHasVersion $py '3.11')) { $py = $null }
         }
     }
+    $python311 = $null
     if (-not $py) {
         Install-PythonFromWeb -Version '3.11.9'
         $py = Resolve-Exe "py.exe"
+        if (-not (Test-PyHasVersion $py '3.11')) { $py = $null }
+        $python311 = Find-Python311Exe
     }
-    if (-not $py) {
-        Write-Err 'No suitable Python runtime found. Install Python 3.11 manually from https://www.python.org/downloads/ and rerun.'
+    if (-not $py -and -not $python311) {
+        Write-Err 'No suitable Python 3.11 runtime found. Install Python 3.11 from https://www.python.org/downloads/ and rerun.'
         throw 'python-missing'
     }
-    try {
-        & $py -3.11 -m venv .venv | Out-Null
-    } catch {
-        # Fallback to default python if -3.11 selector unsupported
-        & $py -m venv .venv | Out-Null
+    # Prefer py -3.11, otherwise direct python.exe
+    if ($py) {
+        try { & $py -3.11 -m venv .venv | Out-Null } catch { & $py -m venv .venv | Out-Null }
+    } else {
+        & $python311 -m venv .venv | Out-Null
     }
     $python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+    # Give filesystem some time; on some systems it appears with slight delay
+    for ($i=0; $i -lt 10 -and -not (Test-Path $python); $i++) { Start-Sleep -Milliseconds 200 }
     if (-not (Test-Path $python)) {
-        Write-Err ("Virtualenv python not found: {0}" -f $python)
+        # Extra fallback: check typical venv layouts
+        $alt = Join-Path $RepoRoot ".venv\bin\python.exe"
+        if (Test-Path $alt) { $python = $alt }
+    }
+    if (-not (Test-Path $python)) {
+        Write-Warn ("Virtualenv python not found immediately. Trying to repair venv…")
+        # Try recreate with explicit interpreter
+        if ($py) { try { Remove-Item -Recurse -Force .venv -ErrorAction SilentlyContinue } catch {} ; & $py -3.11 -m venv .venv | Out-Null }
+        elseif ($python311) { try { Remove-Item -Recurse -Force .venv -ErrorAction SilentlyContinue } catch {} ; & $python311 -m venv .venv | Out-Null }
+        $python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+    }
+    if (-not (Test-Path $python)) {
+        Write-Err ("Virtualenv python still not found: {0}" -f $python)
         throw 'venv-missing'
     }
     & $python -m pip install -U pip | Out-Null
