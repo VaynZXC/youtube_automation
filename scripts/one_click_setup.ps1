@@ -63,7 +63,8 @@ function Test-PyHasVersion($pyLauncher, $ver) {
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
         $psi.FileName = $pyLauncher
-        $psi.Arguments = ("-" + $ver + " -c \"import sys;print('ok')\"")
+        # Simpler check: py -3.11 -V and scan stdout
+        $psi.Arguments = ("-" + $ver + " -V")
         $psi.RedirectStandardOutput = $true
         $psi.RedirectStandardError = $true
         $psi.UseShellExecute = $false
@@ -73,7 +74,8 @@ function Test-PyHasVersion($pyLauncher, $ver) {
         [void]$p.Start()
         $out = $p.StandardOutput.ReadToEnd()
         $p.WaitForExit()
-        return ($p.ExitCode -eq 0)
+        if ($p.ExitCode -ne 0) { return $false }
+        return ($out -match "3\.11")
     } catch { return $false }
 }
 
@@ -82,7 +84,7 @@ function Find-Python311Exe {
     $pex = Resolve-Exe "python.exe"
     if ($pex) {
         try {
-            $v = & $pex -c "import sys;print(f'{sys.version_info[0]}.{sys.version_info[1]}')" 2>$null
+            $v = & $pex -c 'import sys;print(f"{sys.version_info[0]}.{sys.version_info[1]}")' 2>$null
             if ($LASTEXITCODE -eq 0 -and $v.Trim() -eq '3.11') { return $pex }
         } catch {}
     }
