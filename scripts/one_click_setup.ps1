@@ -52,7 +52,8 @@ function Install-PythonFromWeb {
         Invoke-WebRequest -Uri $url -OutFile $tmp -UseBasicParsing -ErrorAction Stop
         Write-Info 'Installing Python (per-user, adds PATH)…'
         $args = '/quiet InstallAllUsers=0 PrependPath=1 Include_pip=1 Include_test=0 SimpleInstall=1'
-        Start-Process -FilePath $tmp -ArgumentList $args -Wait
+        $p = Start-Process -FilePath $tmp -ArgumentList $args -PassThru
+        Wait-Proc -Process $p -Activity 'Installing Python'
         try { Remove-Item $tmp -Force -ErrorAction SilentlyContinue } catch {}
     } catch {
         Write-Warn ('Python web install failed: {0}' -f $_)
@@ -102,6 +103,46 @@ function Find-Python311Exe {
         if (Test-Path $p) { return $p }
     }
     return $null
+}
+
+function Wait-Proc {
+    param(
+        [Parameter(Mandatory=$true)] [System.Diagnostics.Process] $Process,
+        [Parameter(Mandatory=$true)] [string] $Activity,
+        [string] $Status = 'working'
+    )
+    $frames = @('|','/','-','\\')
+    $i = 0
+    while (-not $Process.HasExited) {
+        $frame = $frames[$i % $frames.Count]
+        Write-Progress -Activity $Activity -Status ("$Status $frame") -PercentComplete -1
+        Start-Sleep -Milliseconds 250
+        $i++
+    }
+    Write-Progress -Activity $Activity -Completed
+}
+
+function Start-ProcWithProgress {
+    param(
+        [Parameter(Mandatory=$true)] [string] $File,
+        [Parameter(Mandatory=$true)] $Args,
+        [Parameter(Mandatory=$true)] [string] $Activity,
+        [string] $Status = 'working'
+    )
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $File
+    if ($Args -is [Array]) { $psi.Arguments = ($Args -join ' ') } else { $psi.Arguments = [string]$Args }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    Wait-Proc -Process $proc -Activity $Activity -Status $Status
+    $out = $proc.StandardOutput.ReadToEnd()
+    $err = $proc.StandardError.ReadToEnd()
+    return @{ ExitCode = $proc.ExitCode; StdOut = $out; StdErr = $err }
 }
 
 function Ensure-FFmpeg {
@@ -275,9 +316,12 @@ if (-not (Test-Path $python)) {
         Write-Err ("Virtualenv python still not found: {0}" -f $python)
         throw 'venv-missing'
     }
-    & $python -m pip install -U pip | Out-Null
+    # Upgrade pip (with progress)
+    $res = Start-ProcWithProgress -File $python -Args @('-m','pip','install','-U','pip') -Activity 'Upgrading pip'
     if (Test-Path 'requirements.txt') {
-        & $python -m pip install -r requirements.txt | Out-Null
+        # Install requirements with progress indicator
+        Write-Info 'Installing requirements (this can take 10–40 minutes on first run)…'
+        $res = Start-ProcWithProgress -File $python -Args @('-m','pip','install','-r','requirements.txt') -Activity 'pip install -r requirements.txt' -Status 'downloading/building'
     }
     Ensure-PipCore -pythonExe $python
 } else {
@@ -289,7 +333,7 @@ if (-not (Test-Path $python)) {
 if (-not $NoPrefetch) {
     try {
         Write-Info 'Prefetch models (may take 1-3 GB and some time)'
-        Start-Process -FilePath $python -ArgumentList 'scripts/prefetch_models.py','--tts','--whisper' -NoNewWindow -Wait
+        $res = Start-ProcWithProgress -File $python -Args @('scripts/prefetch_models.py','--tts','--whisper') -Activity 'Prefetching models' -Status 'downloading'
     } catch {
         Write-Warn ('Prefetch failed: {0}' -f $_)
     }
