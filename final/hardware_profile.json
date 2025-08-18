@@ -1,0 +1,11 @@
+{
+  "os": "Windows-10-10.0.26100-SP0",
+  "cpu_logical_cores": 16,
+  "ram_gb": 63.145965576171875,
+  "gpu": {
+    "name": "NVIDIA GeForce RTX 4070 SUPER",
+    "memory_mb": 12282,
+    "driver": "580.97",
+    "cuda_available": true
+  }
+}

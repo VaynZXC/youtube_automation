@@ -1,0 +1,10 @@
+Created: 2025-08-18 08:54:36
+Topic: A life-changing secret revealed after years
+Target words: 1000
+story: complete
+tts: complete
+render: pending
+narrator: male
+video_title: ITTING THE JACKPOT AT LAST
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+voice file: D:\Programirivanie\Python\YouTubeStory\assets\audio\voices\male9.wav

@@ -1,0 +1,19 @@
+background: assets\videos\walking\11_3
+effect: assets\effects\vintage3.mp4
+font: assets\fonts\Moderustic.ttf
+effect_color: #4FBD30
+fx_mirror_bg: true
+fx_mirror_eff: true
+fx_zoom_bg: 1.024
+fx_zoom_eff: 1.0
+fx_effect_opacity: 0.877
+fx_contrast: 1.003
+channel: The Cozy Candle
+video_title: [[H]] EVERYTHING YOU THOUGHT WAS A LIE [/H]
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Real-life dilemmas, anonymized and narrated in this series. Every day, new stories unfold as names and details change. Opinions presented are for entertainment purposes only, not to be taken as advice or guidance on real-world situations involving infidelity, deception, and relationships. #RelationshipDrama #DeceptionStories
+video_tags: deception in relationships, relationship warnings, toxic love stories, warning signs of betrayal, navigating trust issues, setting boundaries, effective communication strategies, marriage and family conflicts, overcoming heartbreak, avoiding red flags
+render: processing
+intro: present
+intro_lang: en
+intro_seconds: 14.51

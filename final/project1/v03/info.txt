@@ -1,0 +1,19 @@
+background: assets\videos\walking\22_1
+effect: assets\effects\vintage_color2.mp4
+font: assets\fonts\Farabee.ttf
+effect_color: #A6371B
+fx_mirror_bg: false
+fx_mirror_eff: false
+fx_zoom_bg: 1.044
+fx_zoom_eff: 1.0
+fx_effect_opacity: 0.300
+fx_contrast: 0.997
+channel: MidnightConfessionals
+video_title: [[/H]]WHAT YOUR PARENTS NEVER TOLD YOU [[H]]
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Real-life dilemmas, anonymized and narrated for your insight. New uploads daily with clean edits and clear chapters, no unnecessary background. Names and details changed to protect identities; opinions shared for entertainment purposes only. Explore the complexities of life through our stories, #storytelling #lifeconfessions
+video_tags: relationship wisdom, relationship growth, dating experiences, marriage challenges, breaking free from toxic love, understanding attachment styles, setting healthy boundaries, effective communication techniques, navigating family drama, embracing personal growth, redefining what love means
+render: complete
+intro: present
+intro_lang: en
+intro_seconds: 13.86

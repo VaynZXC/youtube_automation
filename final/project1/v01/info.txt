@@ -1,0 +1,19 @@
+background: assets\videos\walking\17_4
+effect: assets\effects\fireflies1.mp4
+font: assets\fonts\Metamorphous.ttf
+effect_color: #93B72C
+fx_mirror_bg: false
+fx_mirror_eff: true
+fx_zoom_bg: 1.029
+fx_zoom_eff: 1.0
+fx_effect_opacity: 0.153
+fx_contrast: 0.994
+channel: Tori Story
+video_title: IT'S BEEN KEEPING ME ALIVE FOR YEARS
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Real-life dilemmas, anonymized and narrated. New uploads every day, tackling the tough choices that keep people on their toes. Names and details are altered for anonymity, while opinions shared are meant to spark thought, not inform decisions. IT'S BEEN KEEPING ME ALIVE FOR YEARS. Opinions expressed are for entertainment purposes only.
+video_tags: marriage struggles, relationship lessons learned, dating disasters, toxic relationships, navigating trust issues, setting healthy boundaries, effective communication tips, overcoming red flags, family dynamics, relationship growth
+render: complete
+intro: present
+intro_lang: en
+intro_seconds: 12.14

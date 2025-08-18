@@ -2,6 +2,22 @@
 
 Короткий гид, чтобы вы быстро поставили окружение и начали генерировать видео без погружения в код.
 
+### Самый быстрый старт (1 клик)
+1) Дважды кликни `start.cmd` в корне проекта. Он:
+   - поставит FFmpeg, ImageMagick, Ollama (через winget),
+   - настроит `IMAGEMAGICK_BINARY`,
+   - использует готовый `myenv` или создаст `.venv` и поставит зависимости,
+   - скачает модели XTTS v2 и Whisper small,
+   - подтянет `ollama pull llama3.2:3b`.
+2) После этого сразу проверь короткий рендер:
+```bash
+myenv\Scripts\python.exe scripts\pipeline_cli.py --test
+```
+Если `myenv` нет, используй `.venv`:
+```bash
+.venv\Scripts\python.exe scripts\pipeline_cli.py --test
+```
+
 ### Старт (пошагово)
 0) Клонируем репозиторий с github:
 ```bash

@@ -36,7 +36,7 @@ pip install -r requirements.txt
 pip install moviepy numpy soundfile requests TTS openai-whisper
 ```
 
-Кеши HuggingFace перенаправляются в `.cache/` проекта: переменные `HF_HOME`, `TRANSFORMERS_CACHE` выставляются в некоторых скриптах автоматически.
+Кеши HuggingFace перенаправляются в `.cache/` проекта: переменная `HF_HOME` выставляется автоматически.
 
 ## Используемые модели (нейросети)
 

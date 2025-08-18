@@ -1,0 +1,19 @@
+background: assets\videos\walking\11_3
+effect: assets\effects\rain1.mp4
+font: assets\fonts\Impact.ttf
+effect_color: #1CB340
+fx_mirror_bg: false
+fx_mirror_eff: true
+fx_zoom_bg: 1.038
+fx_zoom_eff: 1.0
+fx_effect_opacity: 0.238
+fx_contrast: 1.004
+channel: OsokaSona
+video_title: ONE YEAR LATER SHE REVEALED THE TRUTH
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, nighttime, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Real-life dilemmas, anonymized and narrated, with new uploads daily. Names and details altered for anonymity, opinions shared for entertainment purposes only. One year later, in a shocking turn of events, the truth behind her decision is finally revealed. Opinions expressed are subjective and not intended to be taken as advice. #RealLifeDilemmas #AnonymityRevaled
+video_tags: relationship drama, relationship lessons learned, dating gone wrong, marriage after betrayal, trust rebuilt, red flags detected, boundary setting, effective communication, healing from heartbreak, family dynamics
+render: complete
+intro: present
+intro_lang: en
+intro_seconds: 11.21

@@ -1,0 +1,16 @@
+background: assets\videos\walking\11_2
+effect: assets\effects\fireflies1.mp4
+font: assets\fonts\Moderustic.ttf
+effect_color: #11AD6C
+fx_mirror_bg: false
+fx_mirror_eff: true
+fx_zoom_bg: 1.0
+fx_zoom_eff: 1.031
+fx_effect_opacity: 0.107
+fx_contrast: 1.000
+channel: MidnightConfessionals
+video_title: [[/H]]IT ALL FALL APART[[H]]
+thumbnail_scene: A woman stands full-body visible, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Real-life dilemmas, anonymized and narrated, presented in an unfiltered and honest way. Daily uploads with clear chapters and minimal editing, ensuring a straightforward storytelling experience. Opinions expressed are for entertainment purposes only, not intended to be taken as advice. #storytime #confessions #AITA
+video_tags: relation woes, relationship drama, toxic love, trust shattered, red flags exposed, attachment style issues, setting boundaries, effective communication, navigating couple conflicts, family dynamics at play
+render: processing

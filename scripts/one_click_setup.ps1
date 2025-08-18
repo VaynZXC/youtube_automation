@@ -1,0 +1,212 @@
+Param(
+    [switch]$NoPrefetch
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Write-Info($msg) { Write-Host "[ytstory] $msg" -ForegroundColor Cyan }
+function Write-Warn($msg) { Write-Host "[ytstory] $msg" -ForegroundColor Yellow }
+function Write-Err($msg)  { Write-Host "[ytstory] $msg" -ForegroundColor Red }
+
+# Move to repo root
+$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepoRoot  = Split-Path -Parent $ScriptDir
+Set-Location $RepoRoot
+
+Write-Info 'Start one-click setup'
+
+function Ensure-Winget {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Warn 'winget not found. Install "App Installer" from Microsoft Store and rerun.'
+        throw "winget missing"
+    }
+}
+
+function Ensure-Package($id, $name) {
+    $exists = & winget list --id $id --accept-source-agreements --accept-package-agreements 2>$null | Out-String
+    if ($exists -match [regex]::Escape($id)) {
+        Write-Info ('{0} already installed' -f $id)
+    } else {
+        Write-Info ('Installing {0}' -f $name)
+        & winget install --id $id --silent -e --accept-source-agreements --accept-package-agreements | Out-Null
+        Write-Info ('{0} installed' -f $name)
+    }
+}
+
+function Resolve-Exe($name) {
+    $cmd = (Get-Command $name -ErrorAction SilentlyContinue)
+    if ($cmd) { return $cmd.Source }
+    return $null
+}
+
+function Ensure-FFmpeg {
+    $ff = Resolve-Exe "ffmpeg.exe"
+    if ($ff) {
+        Write-Info ('FFmpeg found: {0}' -f $ff)
+        return
+    }
+    Write-Info 'Installing FFmpeg'
+    Ensure-Package -id "Gyan.FFmpeg" -name "FFmpeg"
+    $ff = Resolve-Exe "ffmpeg.exe"
+    if ($ff) { Write-Info ('FFmpeg ready: {0}' -f $ff) } else { Write-Warn 'FFmpeg still not found in PATH' }
+}
+
+function Ensure-ImageMagick {
+    $magick = Resolve-Exe "magick.exe"
+    $convert = $null
+    if (-not $magick) {
+        Write-Info 'Installing ImageMagick'
+        Ensure-Package -id "ImageMagick.ImageMagick" -name "ImageMagick"
+        $magick = Resolve-Exe "magick.exe"
+    }
+    if (-not $magick) {
+        # Try find both magick.exe (v7) and convert.exe (v6) in common install paths
+        $roots = @('C:\\Program Files', 'C:\\Program Files (x86)')
+        foreach ($r in $roots) {
+            $dirs = @(Get-ChildItem -Path $r -Directory -Filter 'ImageMagick*' -ErrorAction SilentlyContinue)
+            foreach ($d in $dirs) {
+                $cand1 = Join-Path $d.FullName 'magick.exe'
+                $cand2 = Join-Path $d.FullName 'convert.exe'
+                if (Test-Path $cand1) { $magick = $cand1; break }
+                if (Test-Path $cand2) { $convert = $cand2; break }
+                $sub = Get-ChildItem -Path $d.FullName -Include 'magick.exe','convert.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+                if ($sub) { if ($sub.Name -ieq 'magick.exe') { $magick = $sub.FullName } else { $convert = $sub.FullName }; break }
+            }
+            if ($magick -or $convert) { break }
+        }
+    }
+    $bin = $magick
+    if (-not $bin -and $convert) { $bin = $convert }
+    if (-not $bin) { Write-Warn 'ImageMagick binary not found after install'; return }
+    # Persist and set for current process
+    [Environment]::SetEnvironmentVariable('IMAGEMAGICK_BINARY', $bin, 'User')
+    $env:IMAGEMAGICK_BINARY = $bin
+    Write-Info ('IMAGEMAGICK_BINARY={0}' -f $bin)
+}
+
+function Ensure-Ollama {
+    $script:ollamaPath = Resolve-Exe "ollama.exe"
+    if (-not $script:ollamaPath) {
+        Write-Info 'Installing Ollama'
+        Ensure-Package -id "Ollama.Ollama" -name "Ollama"
+        $script:ollamaPath = Resolve-Exe "ollama.exe"
+    }
+    if ($script:ollamaPath) {
+        Write-Info ('Ollama found: {0}' -f $script:ollamaPath)
+    } else {
+        Write-Warn 'Ollama not found in PATH - install manually and rerun'
+    }
+}
+
+function Ensure-PipCore($pythonExe) {
+    $core = @('moviepy','numpy','soundfile','requests','TTS','openai-whisper')
+    # Run pip list via .NET process to avoid PowerShell NativeCommandError on stderr warnings
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $pythonExe
+    $psi.Arguments = '-m pip list --format=json --disable-pip-version-check'
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    [void]$proc.Start()
+    $stdout = $proc.StandardOutput.ReadToEnd()
+    $stderr = $proc.StandardError.ReadToEnd()
+    $proc.WaitForExit()
+
+    $installed = @()
+    try { if ($stdout) { $installed = $stdout | ConvertFrom-Json } } catch { $installed = @() }
+    if (-not $installed) { $installed = @() }
+    $names = @{}
+    foreach ($item in $installed) { $names[$item.name.ToLower()] = $true }
+    $missing = @()
+    foreach ($pkg in $core) {
+        if (-not $names.ContainsKey($pkg.ToLower())) { $missing += $pkg }
+    }
+    if ($missing.Count -gt 0) {
+        Write-Info ('Installing missing pip packages: {0}' -f ($missing -join ', '))
+        & $pythonExe -m pip install @missing | Write-Host
+    } else {
+        Write-Info 'Core pip packages OK'
+    }
+}
+
+Ensure-Winget
+
+# 1) System deps: FFmpeg, ImageMagick, Ollama (per-user или с правами админа)
+Ensure-FFmpeg
+Ensure-ImageMagick
+Ensure-Ollama
+
+# 2) IMAGEMAGICK_BINARY для moviepy — настроено в Ensure-ImageMagick
+
+# 2.1) Локальный кэш моделей в папке проекта
+$cacheDir = Join-Path $RepoRoot ".cache"
+New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
+[Environment]::SetEnvironmentVariable("HF_HOME", $cacheDir, "User")
+$env:HF_HOME = $cacheDir
+Write-Info ('HF_HOME -> {0}' -f $cacheDir)
+
+# 3) Python env: используем myenv если есть, иначе создаём .venv
+$python = Join-Path $RepoRoot "myenv\Scripts\python.exe"
+if (-not (Test-Path $python)) {
+    Write-Warn 'myenv not found - creating .venv and installing dependencies'
+    $py = Resolve-Exe "py.exe"
+    if (-not $py) {
+        Write-Info 'Installing Python 3.11'
+        Ensure-Package -id "Python.Python.3.11" -name "Python 3.11"
+        $py = Resolve-Exe "py.exe"
+    }
+    & $py -3.11 -m venv .venv | Out-Null
+    $python = Join-Path $RepoRoot ".venv\Scripts\python.exe"
+    & $python -m pip install -U pip | Out-Null
+    if (Test-Path 'requirements.txt') {
+        & $python -m pip install -r requirements.txt | Out-Null
+    }
+    Ensure-PipCore -pythonExe $python
+} else {
+    Write-Info 'Existing myenv detected'
+    Ensure-PipCore -pythonExe $python
+}
+
+# 4) Prefetch моделей (XTTS v2 + Whisper small)
+if (-not $NoPrefetch) {
+    try {
+        Write-Info 'Prefetch models (may take 1-3 GB and some time)'
+        Start-Process -FilePath $python -ArgumentList 'scripts/prefetch_models.py','--tts','--whisper' -NoNewWindow -Wait
+    } catch {
+        Write-Warn ('Prefetch failed: {0}' -f $_)
+    }
+}
+
+# 5) Ollama модель LLM
+$ollama = Resolve-Exe "ollama.exe"
+if ($ollama) {
+    try {
+        # Check if model already exists to avoid re-pull
+        $hasModel = $false
+        try {
+            & $ollama show llama3.2:3b 1>$null 2>$null
+            if ($LASTEXITCODE -eq 0) { $hasModel = $true }
+        } catch { $hasModel = $false }
+        if (-not $hasModel) {
+            Write-Info 'Pulling Ollama model: llama3.2:3b'
+            & $ollama pull llama3.2:3b | Write-Host
+        } else {
+            Write-Info 'Ollama model already present: llama3.2:3b'
+        }
+    } catch {
+        Write-Warn ('Ollama pull failed: {0}' -f $_)
+    }
+} else {
+    Write-Warn 'Ollama not found in PATH - install manually and rerun'
+}
+
+Write-Host ''
+Write-Info 'Done. Quick test:' 
+Write-Host '    myenv\Scripts\python.exe scripts\pipeline_cli.py --test'
+Write-Host ""
+
+

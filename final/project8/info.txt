@@ -1,0 +1,10 @@
+Created: 2025-08-18 08:55:41
+Topic: A life-changing secret revealed after years
+Target words: 1000
+story: complete
+tts: complete
+render: pending
+narrator: female
+video_title: ITTING THE SECRETS THAT CHANGED EVERYTHING
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+voice file: D:\Programirivanie\Python\YouTubeStory\assets\audio\voices\female4.wav

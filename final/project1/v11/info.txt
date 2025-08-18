@@ -1,0 +1,19 @@
+background: assets\videos\walking\7_2
+effect: assets\effects\vintage_color2.mp4
+font: assets\fonts\Farabee.ttf
+effect_color: #318CB5
+fx_mirror_bg: true
+fx_mirror_eff: false
+fx_zoom_bg: 1.03
+fx_zoom_eff: 1.031
+fx_effect_opacity: 0.300
+fx_contrast: 1.007
+channel: BREDpath Lifes
+video_title: [[REVEALING THE TRUTH]] I finally know the reason
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Unveiling life's complexities through real-life narratives, anonymized and voiced by individuals sharing their experiences. New stories arrive daily, with names and identifying details altered for confidentiality. Please note that opinions expressed are meant to spark conversation, not dictate decisions or provide professional guidance. #RealLifeDilemmas #AnonymityEnsured
+video_tags: relationship secrets, marriage counseling, dating lessons, warning signs of trouble, setting healthy limits, navigating trust issues, effective communication strategies, family conflicts, relationship warning signs, breaking free from toxic patterns
+render: processing
+intro: present
+intro_lang: en
+intro_seconds: 11.86

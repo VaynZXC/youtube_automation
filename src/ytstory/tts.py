@@ -110,6 +110,8 @@ def synthesize_chunks(
         sample_rate = 24000
 
     silence = np.zeros(int(sample_rate * (silence_ms / 1000.0)), dtype=np.float32)
+    # Ensure a sane default language for multilingual models
+    effective_language: Optional[str] = language or "en"
     pieces: List[np.ndarray] = []
 
     # Ensure segments directory exists if requested
@@ -136,39 +138,43 @@ def synthesize_chunks(
     for idx, chunk in enumerate(chunks_list, start=1):
         # Build kwargs depending on availability
         tts_kwargs = {"text": chunk}
-        if language is not None:
-            tts_kwargs["language"] = language
+        if effective_language is not None:
+            tts_kwargs["language"] = effective_language
         if speaker_wav_path:
             tts_kwargs["speaker_wav"] = speaker_wav_path
         if speaker:
             tts_kwargs["speaker"] = speaker
-        try:
-            wav_any = tts.tts(**tts_kwargs)  # type: ignore[no-any-return]
-        except TypeError:
-            # Some single-language models don't accept 'language' kw
-            if "language" in tts_kwargs:
-                tts_kwargs.pop("language", None)
+
+        # Robust call with targeted fallbacks depending on error message
+        for attempt in range(4):
+            try:
                 wav_any = tts.tts(**tts_kwargs)  # type: ignore[no-any-return]
-            else:
-                raise
-        except Exception:
-            # If reference voice caused an error (e.g., unreadable file), drop it and retry
-            if "speaker_wav" in tts_kwargs:
-                try:
+                break
+            except Exception as e:  # noqa: BLE001 - we analyze message to decide fallbacks
+                msg = str(e).lower()
+                # Unexpected kw 'language' => drop it (single-language models)
+                if ("unexpected keyword" in msg or "got an unexpected keyword" in msg) and "language" in msg:
+                    tts_kwargs.pop("language", None)
+                    continue
+                # Model requires language => ensure it is present and default to 'en'
+                if ("no `language` is provided" in msg) or ("language" in msg and "provide" in msg and "multi" in msg):
+                    tts_kwargs["language"] = effective_language or "en"
+                    continue
+                # Issues with speaker reference => drop speaker_wav and retry
+                if ("invalid file" in msg or "soundfile" in msg or "torchaudio" in msg) and ("speaker_wav" in tts_kwargs):
                     tts_kwargs.pop("speaker_wav", None)
-                    wav_any = tts.tts(**tts_kwargs)  # type: ignore[no-any-return]
+                    continue
+                # Final generic fallbacks
+                try:
+                    wav_any = tts.tts(text=chunk, language=effective_language)
+                    break
                 except Exception:
-                    # final fallback: try with only text
                     try:
                         wav_any = tts.tts(text=chunk)
+                        break
                     except Exception:
                         wav_any = np.zeros(1, dtype=np.float32)
-            else:
-                # final fallback when no speaker_wav: try minimal args
-                try:
-                    wav_any = tts.tts(text=chunk)
-                except Exception:
-                    wav_any = np.zeros(1, dtype=np.float32)
+                        break
         # Convert and validate waveform
         wav = np.asarray(wav_any, dtype=np.float32).flatten()
         # If returned audio is empty or near-silent, try fallbacks to avoid silent outputs

@@ -217,7 +217,7 @@ def main() -> int:
     ap.add_argument("--base", default=os.path.join(PROJECT_ROOT, "final"))
     ap.add_argument("--voice", default=None, help="Override voice path; if None, read from info.txt")
     ap.add_argument("--poll", type=float, default=1.0)
-    ap.add_argument("--device", default="cuda", choices=[None, "cuda", "cpu"])
+    ap.add_argument("--device", default=None, choices=[None, "cuda", "cpu"], help="Device: cuda/cpu; default auto-detect")
     ap.add_argument("--tts_model", default="tts_models/multilingual/multi-dataset/xtts_v2")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--block_words", type=int, default=160, help="Words per TTS chunk")
@@ -243,9 +243,17 @@ def main() -> int:
     except Exception:
         pass
     # suppress library prints during model load
-    with contextlib.redirect_stdout(io.StringIO()):
-        with contextlib.redirect_stderr(io.StringIO()):
-            tts, _dev = load_tts_model(args.tts_model, args.device)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stderr(io.StringIO()):
+                tts, _dev = load_tts_model(args.tts_model, args.device)
+    except Exception as e:
+        # print a concise, actionable error and exit
+        dev = (args.device or "auto")
+        print(f"[tts-worker] Failed to load TTS model '{args.tts_model}' on device '{dev}'.")
+        print("Hint: ensure dependencies are installed: 'pip install TTS soundfile'.")
+        print(f"Underlying error: {e}")
+        return 1
 
     while args.limit is None or processed < args.limit:
         found_any = False

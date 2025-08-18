@@ -1,6 +1,6 @@
-torch==2.3.1+cu121 ; platform_system=="Windows" and platform_machine=="AMD64"
-torchaudio==2.3.1+cu121 ; platform_system=="Windows" and platform_machine=="AMD64"
-torchvision==0.18.1+cu121 ; platform_system=="Windows" and platform_machine=="AMD64"
+torch==2.5.1+cu121 ; platform_system=="Windows" and platform_machine=="AMD64"
+torchaudio==2.5.1+cu121 ; platform_system=="Windows" and platform_machine=="AMD64"
+torchvision==0.20.1+cu121 ; platform_system=="Windows" and platform_machine=="AMD64"
 --extra-index-url https://download.pytorch.org/whl/cu121
 diffusers>=0.30.0
 transformers>=4.44.2
@@ -11,9 +11,8 @@ Pillow>=10.4.0
 opencv-python>=4.10.0.84
 sentencepiece>=0.2.0
 peft>=0.11.1
-bitsandbytes==0.43.3 ; platform_system!="Windows" # optional; ignored on Windows
+bitsandbytes==0.43.3 ; platform_system!="Windows" 
 einops>=0.8.0
-xformers==0.0.27.post2 ; platform_system=="Windows" and platform_machine=="AMD64"
 
 # network and CLI
 requests>=2.32.3
@@ -22,4 +21,8 @@ google-auth-oauthlib>=1.2.1
 google-auth-httplib2>=0.2.0
 
 openai-whisper>=20231117
+numpy>=1.26.0
+soundfile>=0.12.1
+moviepy>=1.0.3
+TTS>=0.22.0
 

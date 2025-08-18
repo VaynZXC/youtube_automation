@@ -34,13 +34,81 @@ def main() -> int:
     except Exception:
         pass
 
+    # Resolve assets robustly: pick real directories/files if defaults are placeholders
+    def _has_videos(folder: str) -> bool:
+        try:
+            return os.path.isdir(folder) and any(name.lower().endswith((".mp4", ".mov", ".avi")) for name in os.listdir(folder))
+        except Exception:
+            return False
+
+    def _pick_background_dir(pref: str) -> str:
+        # 1) If folder has videos directly → use it
+        if _has_videos(pref):
+            return pref
+        # 2) Try subfolders one level deep
+        try:
+            subs = [os.path.join(pref, d) for d in sorted(os.listdir(pref)) if os.path.isdir(os.path.join(pref, d))]
+        except Exception:
+            subs = []
+        for d in subs:
+            if _has_videos(d):
+                return d
+        # 3) Try assets/videos/walking subfolders
+        root = os.path.join("assets", "videos", "walking")
+        try:
+            subs2 = [os.path.join(root, d) for d in sorted(os.listdir(root)) if os.path.isdir(os.path.join(root, d))]
+        except Exception:
+            subs2 = []
+        for d in subs2:
+            if _has_videos(d):
+                return d
+        # 4) Fallback: any subdir under assets/videos
+        root2 = os.path.join("assets", "videos")
+        try:
+            subs3 = [os.path.join(root2, d) for d in sorted(os.listdir(root2)) if os.path.isdir(os.path.join(root2, d))]
+        except Exception:
+            subs3 = []
+        for d in subs3:
+            if _has_videos(d):
+                return d
+        # 5) Return original (may raise later in builder)
+        return pref
+
+    def _pick_effect_file(pref: str) -> str:
+        if os.path.isfile(pref):
+            return pref
+        root = os.path.join("assets", "effects")
+        try:
+            for name in sorted(os.listdir(root)):
+                if name.lower().endswith((".mp4", ".mov", ".avi")):
+                    return os.path.join(root, name)
+        except Exception:
+            pass
+        return pref
+
+    def _pick_font_file(pref: str) -> str:
+        if os.path.isfile(pref):
+            return pref
+        root = os.path.join("assets", "fonts")
+        try:
+            for name in sorted(os.listdir(root)):
+                if name.lower().endswith((".ttf", ".otf")):
+                    return os.path.join(root, name)
+        except Exception:
+            pass
+        return pref
+
+    resolved_background = _pick_background_dir(args.background_dir)
+    resolved_effect = _pick_effect_file(args.effect_path)
+    resolved_font = _pick_font_file(args.font_path)
+
     cfg = PipelineConfig(
         topic=args.topic,
         target_words=(200 if args.test else args.target_words),
         voice_path=args.voice_path,
-        background_dir=args.background_dir,
-        effect_path=args.effect_path,
-        font_path=args.font_path,
+        background_dir=resolved_background,
+        effect_path=resolved_effect,
+        font_path=resolved_font,
         subtitle_mode=args.mode,
         test_mode=args.test,
         max_duration_sec=(30.0 if args.test else None),

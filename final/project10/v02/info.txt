@@ -1,0 +1,16 @@
+background: assets\videos\walking\6_3
+effect: assets\effects\vintage2.mp4
+font: assets\fonts\TikTok_Sans.ttf
+effect_color: #0D965E
+fx_mirror_bg: false
+fx_mirror_eff: false
+fx_zoom_bg: 1.039
+fx_zoom_eff: 1.027
+fx_effect_opacity: 0.830
+fx_contrast: 1.006
+channel: RealTalkChronicles
+video_title: [[H]]THE TRUTH CHANGED EVERYTHING IN AN INSTANT[/H]
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Real-life dilemmas, anonymized and narrated in an uncensored format. New uploads every day with crisp edits and clear chapter divisions. Opinions expressed are for entertainment purposes only, not advice. Names and details are altered to protect identities. Get ready for unfiltered stories that will make you question everything. #storytime #aita #confessions #truestories
+video_tags: relationship transformations, marriage revelations, trust issues exposed, red flags revealed, attachment style insights, communication breakdowns, couple drama, relationship secrets, breakup surprises, unexpected truths
+render: complete

@@ -1,0 +1,19 @@
+background: assets\videos\walking\12_6
+effect: assets\effects\smoke1.mov
+font: assets\fonts\Moderustic.ttf
+effect_color: #0894AB
+fx_mirror_bg: false
+fx_mirror_eff: false
+fx_zoom_bg: 1.0
+fx_zoom_eff: 1.0
+fx_effect_opacity: 0.136
+fx_contrast: 1.000
+channel: UrbanEchoes
+video_title: [[THE TRUTH REVEALED]] Changes EVERYTHING You Thought You Knew
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Revealing the uncomfortable truth behind everyday struggles, anonymized and shared anonymously. New episodes uploaded daily, shedding light on relatable conundrums where no clear-cut answers exist. Opinions expressed are for entertainment purposes only, not professional advice. #RealLifeDilemmas #UncomfortingTruths
+video_tags: relationship issues, marriage problems, dating pitfalls, trust tests, red warning signs, setting boundaries, effective communication, family dynamics, relationship lessons learned, personal growth stories
+render: complete
+intro: present
+intro_lang: en
+intro_seconds: 19.38
