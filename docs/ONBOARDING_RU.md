@@ -2,7 +2,11 @@
 
 Короткий гид, чтобы вы быстро поставили окружение и начали генерировать видео без погружения в код.
 
-### Очень простой старт (пошагово)
+### Старт (пошагово)
+0) Клонируем репозиторий с github:
+```bash
+git clone https://github.com/VaynZXC/youtube_automation.git
+```
 1) Установи 3 вещи (просто жми Next/Install):
    - FFmpeg (Windows build) → [скачать](https://www.gyan.dev/ffmpeg/builds/)
    - ImageMagick (Windows) → [скачать](https://imagemagick.org/script/download.php#windows)
