@@ -17,10 +17,12 @@ Set-Location $RepoRoot
 Write-Info 'Start one-click setup'
 
 function Ensure-Winget {
-    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
-        Write-Warn 'winget not found. Install "App Installer" from Microsoft Store and rerun.'
-        throw "winget missing"
+    $script:HAS_WINGET = $false
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        $script:HAS_WINGET = $true
+        return
     }
+    Write-Warn 'winget not found. Install "App Installer" from Microsoft Store to enable auto-install. Continuing without winget…'
 }
 
 function Ensure-Package($id, $name) {
@@ -46,19 +48,27 @@ function Ensure-FFmpeg {
         Write-Info ('FFmpeg found: {0}' -f $ff)
         return
     }
-    Write-Info 'Installing FFmpeg'
-    Ensure-Package -id "Gyan.FFmpeg" -name "FFmpeg"
-    $ff = Resolve-Exe "ffmpeg.exe"
-    if ($ff) { Write-Info ('FFmpeg ready: {0}' -f $ff) } else { Write-Warn 'FFmpeg still not found in PATH' }
+    if ($script:HAS_WINGET) {
+        Write-Info 'Installing FFmpeg via winget'
+        Ensure-Package -id "Gyan.FFmpeg" -name "FFmpeg"
+        $ff = Resolve-Exe "ffmpeg.exe"
+        if ($ff) { Write-Info ('FFmpeg ready: {0}' -f $ff) } else { Write-Warn 'FFmpeg still not found in PATH' }
+    } else {
+        Write-Warn 'FFmpeg not found and winget unavailable. Please install FFmpeg manually (add bin to PATH) and rerun.'
+    }
 }
 
 function Ensure-ImageMagick {
     $magick = Resolve-Exe "magick.exe"
     $convert = $null
     if (-not $magick) {
-        Write-Info 'Installing ImageMagick'
-        Ensure-Package -id "ImageMagick.ImageMagick" -name "ImageMagick"
-        $magick = Resolve-Exe "magick.exe"
+        if ($script:HAS_WINGET) {
+            Write-Info 'Installing ImageMagick via winget'
+            Ensure-Package -id "ImageMagick.ImageMagick" -name "ImageMagick"
+            $magick = Resolve-Exe "magick.exe"
+        } else {
+            Write-Warn 'ImageMagick not found and winget unavailable. Will try to locate portable install…'
+        }
     }
     if (-not $magick) {
         # Try find both magick.exe (v7) and convert.exe (v6) in common install paths
@@ -78,7 +88,7 @@ function Ensure-ImageMagick {
     }
     $bin = $magick
     if (-not $bin -and $convert) { $bin = $convert }
-    if (-not $bin) { Write-Warn 'ImageMagick binary not found after install'; return }
+    if (-not $bin) { Write-Warn 'ImageMagick binary not found. Install it manually from https://imagemagick.org (portable ZIP) and rerun.'; return }
     # Persist and set for current process
     [Environment]::SetEnvironmentVariable('IMAGEMAGICK_BINARY', $bin, 'User')
     $env:IMAGEMAGICK_BINARY = $bin
@@ -88,9 +98,13 @@ function Ensure-ImageMagick {
 function Ensure-Ollama {
     $script:ollamaPath = Resolve-Exe "ollama.exe"
     if (-not $script:ollamaPath) {
-        Write-Info 'Installing Ollama'
-        Ensure-Package -id "Ollama.Ollama" -name "Ollama"
-        $script:ollamaPath = Resolve-Exe "ollama.exe"
+        if ($script:HAS_WINGET) {
+            Write-Info 'Installing Ollama via winget'
+            Ensure-Package -id "Ollama.Ollama" -name "Ollama"
+            $script:ollamaPath = Resolve-Exe "ollama.exe"
+        } else {
+            Write-Warn 'Ollama not found and winget unavailable. Install from https://ollama.com (Desktop) and rerun.'
+        }
     }
     if ($script:ollamaPath) {
         Write-Info ('Ollama found: {0}' -f $script:ollamaPath)
