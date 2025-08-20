@@ -3,7 +3,7 @@ torchaudio==2.5.1+cu121 ; platform_system=="Windows" and platform_machine=="AMD6
 torchvision==0.20.1+cu121 ; platform_system=="Windows" and platform_machine=="AMD64"
 --extra-index-url https://download.pytorch.org/whl/cu121
 diffusers>=0.30.0
-transformers>=4.44.2
+transformers==4.43.4
 accelerate>=1.10.0
 safetensors>=0.4.5
 invisible-watermark>=0.2.0
@@ -24,5 +24,5 @@ openai-whisper>=20231117
 numpy>=1.26.0
 soundfile>=0.12.1
 moviepy>=1.0.3
-TTS>=0.22.0
+TTS==0.21.3
 

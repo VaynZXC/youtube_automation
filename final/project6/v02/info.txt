@@ -1,0 +1,19 @@
+background: assets\videos\walking\4_4
+effect: assets\effects\smoke1.mov
+font: assets\fonts\Impact.ttf
+effect_color: #B7AA1D
+fx_mirror_bg: false
+fx_mirror_eff: false
+fx_zoom_bg: 1.0
+fx_zoom_eff: 1.0
+fx_effect_opacity: 0.132
+fx_contrast: 1.008
+channel: RealTalkChronicles
+video_title: EVER KNOWN THE TRUTH ABOUT YOUR PARENTS
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, Location/time: The lavish dining room on their anniversary night, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Experience the unfiltered truth about your family in our daily real-life dilemma series. Anonymized and narrated, with crisp edits and clear chapters, every video is stripped of unnecessary detail. Share your thoughts, but don't take it as life advice - we're just sharing our stories for entertainment purposes only. #storytime #familysecrets #confessions
+video_tags: ever known about your parents, relationship stories with complex family dynamics, marriage drama from past experiences, breakup stories involving family conflict, trust issues stemming from parental influence, red flags in family relationships, attachment styles shaped by childhood, setting boundaries with loved ones, effective communication for healing family wounds, couple problems caused by unresolved family issues, navigating family advice to improve personal growth
+render: complete
+intro: present
+intro_lang: en
+intro_seconds: 19.98

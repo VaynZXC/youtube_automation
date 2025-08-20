@@ -53,6 +53,47 @@ def ensure_dir(path: str) -> None:
 
 
 def load_tts_model(model_name: str, device: Optional[str] = None):
+    import os as _os_env
+    # Force local caches for HF/Coqui even if parent didn't set
+    try:
+        _repo_root = _os_env.path.abspath(_os_env.path.join(_os_env.path.dirname(__file__), os.pardir, os.pardir))
+        _cache_dir = _os_env.path.join(_repo_root, ".cache")
+        _os_env.makedirs(_cache_dir, exist_ok=True)
+        _os_env.environ.setdefault("HF_HOME", _cache_dir)
+        _os_env.environ.setdefault("XDG_CACHE_HOME", _cache_dir)
+    except Exception:
+        pass
+    # Allowlist XTTS classes and patch TTS.utils.io.load_fsspec to force weights_only=False (avoid torch.load recursion)
+    try:
+        import torch  # type: ignore
+        try:
+            from torch.serialization import add_safe_globals  # type: ignore
+            from TTS.tts.configs.xtts_config import XttsConfig  # type: ignore
+            from TTS.tts.models.xtts import XttsAudioConfig  # type: ignore
+            try:
+                add_safe_globals([XttsConfig, XttsAudioConfig])
+            except Exception:
+                pass
+        except Exception:
+            pass
+        try:
+            import TTS.utils.io as _tts_io  # type: ignore
+            if not getattr(_tts_io.load_fsspec, "_ytstory_patched", False):
+                _orig_lf = _tts_io.load_fsspec
+                def _patched_load_fsspec(path, map_location=None, **kwargs):  # type: ignore
+                    try:
+                        import fsspec  # type: ignore
+                        with fsspec.open(path, "rb") as fh:  # type: ignore
+                            return torch.load(fh, map_location=map_location, weights_only=False)
+                    except Exception:
+                        with open(path, "rb") as fh2:
+                            return torch.load(fh2, map_location=map_location, weights_only=False)
+                setattr(_patched_load_fsspec, "_ytstory_patched", True)  # type: ignore[attr-defined]
+                _tts_io.load_fsspec = _patched_load_fsspec  # type: ignore
+        except Exception:
+            pass
+    except Exception:
+        pass
     from TTS.api import TTS  # Lazy import to speed up CLI help
     import torch
 

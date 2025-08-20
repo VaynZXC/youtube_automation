@@ -1,0 +1,65 @@
+﻿[Script Info]
+ScriptType: v4.00+
+WrapStyle: 2
+PlayResX: 854
+PlayResY: 480
+
+[V4+ Styles]
+Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding
+Style: Default,TikTok_Sans,52,&H00FFFFFF,&H00E40080,&H00000000,&HFF000000,0,0,0,0,100,100,0,0,1,2,0,2,40,40,38,0
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00,000,0:00:00,880,Default,,0,0,0,,{\q2} {\k14}I'M {\k15}ABOUT {\k18}TO {\k21}SHARE {\k20}WITH
+Dialogue: 0,0:00:00,900,0:00:01,900,Default,,0,0,0,,{\q2} {\k12}YOU {\k11}A {\k28}STORY {\k20}THAT {\k29}CHANGED
+Dialogue: 0,0:00:01,920,0:00:03,110,Default,,0,0,0,,{\q2} {\k20}MY {\k31}LIFE {\k33}FOREVER, {\k19}ONE {\k16}THAT
+Dialogue: 0,0:00:03,520,0:00:03,830,Default,,0,0,0,,{\q2} {\k31}STARTED
+Dialogue: 0,0:00:03,840,0:00:05,480,Default,,0,0,0,,{\q2} {\k21}WITH {\k12}A {\k36}SHOCKING {\k63}REVELATION {\k32}AND
+Dialogue: 0,0:00:05,500,0:00:07,130,Default,,0,0,0,,{\q2} {\k17}LEFT {\k22}ME {\k55}QUESTIONING {\k40}EVERYTHING {\k29}I
+Dialogue: 0,0:00:07,160,0:00:08,360,Default,,0,0,0,,{\q2} {\k20}THOUGHT {\k17}I {\k17}KNEW {\k22}ABOUT {\k44}MYSELF,
+Dialogue: 0,0:00:08,920,0:00:09,940,Default,,0,0,0,,{\q2} {\k24}AND {\k17}THOSE {\k33}AROUND {\k28}ME.
+Dialogue: 0,0:00:10,500,0:00:12,080,Default,,0,0,0,,{\q2} {\k22}THIS {\k35}STORY {\k16}IS {\k50}NARRATED {\k35}ESPECIALLY.
+Dialogue: 0,0:00:13,580,0:00:16,000,Default,,0,0,0,,{\q2} {\k51}THIS {\k50}STORY {\k38}IS {\k50}NARRATED {\k53}ESPECIALLY
+Dialogue: 0,0:00:16,020,0:00:17,220,Default,,0,0,0,,{\q2} {\k40}FOR {\k15}A {\k22}TORY {\k43}STORY.
+Dialogue: 0,0:00:18,060,0:00:19,350,Default,,0,0,0,,{\q2} {\k32}I'LL {\k22}NEVER {\k33}FORGET {\k25}THE {\k17}DAY
+Dialogue: 0,0:00:19,380,0:00:20,690,Default,,0,0,0,,{\q2} {\k19}SHE {\k26}WALKED {\k23}INTO {\k22}MY {\k41}APARTMENT,
+Dialogue: 0,0:00:21,460,0:00:22,770,Default,,0,0,0,,{\q2} {\k21}HER {\k21}EYES {\k56}BLAZING {\k17}WITH {\k16}A
+Dialogue: 0,0:00:22,800,0:00:22,960,Default,,0,0,0,,{\q2} {\k16}MIX
+Dialogue: 0,0:00:22,960,0:00:24,330,Default,,0,0,0,,{\q2} {\k21}OF {\k37}ANGER {\k26}AND {\k53}SADNESS.
+Dialogue: 0,0:00:25,220,0:00:26,170,Default,,0,0,0,,{\q2} {\k17}THE {\k16}AIR {\k17}WAS {\k26}THICK {\k19}WITH
+Dialogue: 0,0:00:26,200,0:00:27,400,Default,,0,0,0,,{\q2} {\k35}TENSION {\k26}AS {\k10}SHE {\k27}SLAMMED {\k22}THE
+Dialogue: 0,0:00:27,420,0:00:28,550,Default,,0,0,0,,{\q2} {\k17}DOOR {\k29}BEHIND {\k32}HER, {\k19}LIKE {\k16}SHE
+Dialogue: 0,0:00:29,040,0:00:29,440,Default,,0,0,0,,{\q2} {\k12}WAS {\k28}SHUTTING
+Dialogue: 0,0:00:29,440,0:00:30,140,Default,,0,0,0,,{\q2} {\k11}GETTING {\k16}DOWN {\k17}A {\k16}PART {\k10}OF
+Dialogue: 0,0:00:30,160,0:00:31,160,Default,,0,0,0,,{\q2} {\k32}HERSELF {\k23}THAT {\k22}I'D {\k11}BEEN {\k12}A
+Dialogue: 0,0:00:31,180,0:00:31,990,Default,,0,0,0,,{\q2} {\k19}PART {\k16}OF {\k14}FOR {\k32}YEARS.
+Dialogue: 0,0:00:32,740,0:00:33,890,Default,,0,0,0,,{\q2} {\k17}HER {\k19}VOICE {\k50}CRACKED {\k17}AS {\k12}SHE
+Dialogue: 0,0:00:33,920,0:00:35,010,Default,,0,0,0,,{\q2} {\k28}SPOKE, {\k11}IT'S {\k24}OVER {\k28}ALEX, {\k18}IT'S
+Dialogue: 0,0:00:35,840,0:00:36,510,Default,,0,0,0,,{\q2} {\k35}FINALLY {\k32}OVER.
+Dialogue: 0,0:00:37,160,0:00:38,710,Default,,0,0,0,,{\q2} {\k32}I {\k24}STOOD {\k46}FROZEN, {\k20}MY {\k33}MIND
+Dialogue: 0,0:00:39,300,0:00:40,820,Default,,0,0,0,,{\q2} {\k44}RACING {\k17}TO {\k42}COMPREHEND {\k31}WHAT {\k18}WAS
+Dialogue: 0,0:00:40,840,0:00:41,150,Default,,0,0,0,,{\q2} {\k31}HAPPENING.
+Dialogue: 0,0:00:41,800,0:00:43,120,Default,,0,0,0,,{\q2} {\k24}SHE {\k38}ACCUSED {\k21}ME {\k11}OF {\k38}CHEATING,
+Dialogue: 0,0:00:43,720,0:00:44,800,Default,,0,0,0,,{\q2} {\k20}BUT {\k11}IT {\k28}WASN'T {\k21}JUST {\k28}ANY
+Dialogue: 0,0:00:44,820,0:00:46,380,Default,,0,0,0,,{\q2} {\k56}INFIDELITY, {\k15}IT {\k14}WAS {\k34}SOMETHING {\k37}FAR
+Dialogue: 0,0:00:47,260,0:00:47,890,Default,,0,0,0,,{\q2} {\k24}MORE {\k39}SINISTER.
+Dialogue: 0,0:00:48,780,0:00:49,930,Default,,0,0,0,,{\q2} {\k29}MY {\k30}WORLD {\k27}SPUN {\k22}OUT {\k7}OF
+Dialogue: 0,0:00:49,960,0:00:51,260,Default,,0,0,0,,{\q2} {\k39}CONTROL {\k24}AS {\k15}SHE {\k35}REVEALED {\k17}OUR
+Dialogue: 0,0:00:51,300,0:00:53,100,Default,,0,0,0,,{\q2} {\k62}RELATIONSHIP {\k32}WAS {\k17}A {\k37}SETUP, {\k32}DESIGNED
+Dialogue: 0,0:00:53,580,0:00:53,790,Default,,0,0,0,,{\q2} {\k21}TO
+Dialogue: 0,0:00:53,800,0:00:54,720,Default,,0,0,0,,{\q2} {\k14}KEEP {\k17}ME {\k20}FROM {\k21}GETTING {\k20}A
+Dialogue: 0,0:00:54,740,0:00:55,700,Default,,0,0,0,,{\q2} {\k32}JOB {\k15}IN {\k16}MY {\k33}FIELD.
+Dialogue: 0,0:00:56,200,0:00:57,160,Default,,0,0,0,,{\q2} {\k25}I {\k21}FELT {\k21}LIKE {\k17}I'D {\k12}BEEN
+Dialogue: 0,0:00:57,200,0:00:58,240,Default,,0,0,0,,{\q2} {\k37}PUNCHED {\k24}IN {\k10}THE {\k33}GUT.
+Dialogue: 0,0:00:58,260,0:01:00,330,Default,,0,0,0,,{\q2} {\k14}BUT {\k89}MY {\k35}BREATH {\k44}KNOCKED {\k25}OUT
+Dialogue: 0,0:01:00,360,0:01:00,690,Default,,0,0,0,,{\q2} {\k16}OF {\k17}ME.
+Dialogue: 0,0:01:01,420,0:01:02,680,Default,,0,0,0,,{\q2} {\k19}SHE {\k24}DROPPED {\k17}A {\k46}BOMBSHELL {\k20}THAT
+Dialogue: 0,0:01:02,700,0:01:03,730,Default,,0,0,0,,{\q2} {\k32}DAY, {\k20}ONE {\k14}THAT {\k10}WOULD {\k27}CHANGE
+Dialogue: 0,0:01:04,160,0:01:04,620,Default,,0,0,0,,{\q2} {\k46}EVERYTHING.
+Dialogue: 0,0:01:05,260,0:01:06,630,Default,,0,0,0,,{\q2} {\k11}OUR {\k24}WHOLE {\k67}RELATIONSHIP {\k20}HAD {\k15}BEEN
+Dialogue: 0,0:01:06,660,0:01:07,010,Default,,0,0,0,,{\q2} {\k10}A {\k25}LIE.
+Dialogue: 0,0:01:07,700,0:01:09,160,Default,,0,0,0,,{\q2} {\k11}THE {\k36}WORDS {\k29}CUT {\k35}DEEP, {\k35}LIKE
+Dialogue: 0,0:01:09,740,0:01:11,060,Default,,0,0,0,,{\q2} {\k14}A {\k32}RUSTY {\k53}KNIFE {\k24}TO {\k9}THE
+Dialogue: 0,0:01:11,080,0:01:12,820,Default,,0,0,0,,{\q2} {\k34}GUT, {\k20}AS {\k12}I {\k43}STUMBLED {\k65}BACKWARD,
+Dialogue: 0,0:01:13,960,0:01:14,370,Default,,0,0,0,,{\q2} {\k26}TRYING {\k15}TO
+Dialogue: 0,0:01:14,380,0:01:15,530,Default,,0,0,0,,{\q2} {\k40}PROCESS {\k31}WHAT {\k16}WAS {\k28}HAPPENING.

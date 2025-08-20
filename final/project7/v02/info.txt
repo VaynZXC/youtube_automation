@@ -1,0 +1,19 @@
+background: assets\videos\walking\1_5
+effect: assets\effects\vintaga_color1.mp4
+font: assets\fonts\Metamorphous.ttf
+effect_color: #269547
+fx_mirror_bg: true
+fx_mirror_eff: false
+fx_zoom_bg: 1.0
+fx_zoom_eff: 1.037
+fx_effect_opacity: 0.142
+fx_contrast: 1.002
+channel: RealTalkChronicles
+video_title: [[/H]]A Secret That Changes EVERYTHING[[/H]]
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Real-life dilemmas, anonymized and narrated, now available daily with fresh uploads. Expect crisp edits, clear chapter divisions, and a focus on the story itself. Please remember that opinions expressed are for entertainment purposes only and should not be taken as advice. A personal secret revealed in this video will have far-reaching consequences, leading to a life-altering decision. #storytime #confessions #secretreveal
+video_tags: relationship secrets, marriage crisis, dating warning signs, trust betrayal, attachment styles, communication breakdowns, relationship drama, red flags revealed, couple conflicts, family dynamics, heartbreak stories
+render: processing
+intro: present
+intro_lang: en
+intro_seconds: 12.55

@@ -1,0 +1,19 @@
+background: assets\videos\walking\7_1
+effect: assets\effects\vintage2.mp4
+font: assets\fonts\Audex.ttf
+effect_color: #C52B6F
+fx_mirror_bg: true
+fx_mirror_eff: false
+fx_zoom_bg: 1.0
+fx_zoom_eff: 1.034
+fx_effect_opacity: 0.786
+fx_contrast: 1.008
+channel: Tori Story
+video_title: [[H]]DEEP FAMILY SECRETS WILL CHANGE EVERYTHING[/H]
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Uncover the shocking truths behind real-life family scandals, with names and identities concealed to protect those involved. New episodes uploaded daily, offering a unique perspective on complicated relationships and the secrets that can upend lives, all presented for entertainment purposes only.
+video_tags: relationship drama, family secrets, dating struggles, marriage challenges, trust problems, red flags to watch out for, setting healthy boundaries, effective communication techniques, navigating complex family situations, dealing with difficult loved ones
+render: complete
+intro: present
+intro_lang: en
+intro_seconds: 13.20

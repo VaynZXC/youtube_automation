@@ -6,6 +6,7 @@ import time
 from datetime import datetime
 import argparse
 import threading
+import inspect
 
 
 def _start_spinner(message: str, interval_sec: float = 0.15):
@@ -57,21 +58,171 @@ import numpy as np
 import os as _os
 import whisper  # type: ignore
 from PIL import Image, ImageDraw, ImageFont
-from moviepy.config import change_settings
+try:
+    from moviepy.config import change_settings  # type: ignore
+except Exception:  # moviepy>=2.0 may not expose change_settings
+    change_settings = None  # type: ignore
 import subprocess
-from moviepy.video.io.VideoFileClip import VideoFileClip
-from moviepy.audio.io.AudioFileClip import AudioFileClip
-from moviepy.video.compositing.concatenate import concatenate_videoclips
-from moviepy.video.VideoClip import TextClip, ColorClip, ImageClip
-from moviepy.video.compositing.CompositeVideoClip import CompositeVideoClip
-from moviepy.video.tools.subtitles import SubtitlesClip
-from moviepy.video.fx.resize import resize
+try:
+    # MoviePy v2 recommends importing from top-level
+    from moviepy import (
+        VideoFileClip,
+        AudioFileClip,
+        TextClip,
+        ColorClip,
+        ImageClip,
+        CompositeVideoClip,
+        concatenate_videoclips,
+    )
+    try:
+        from moviepy import VideoClip as _MPVideoClip  # type: ignore
+    except Exception:  # pragma: no cover
+        from moviepy.video.VideoClip import VideoClip as _MPVideoClip  # type: ignore
+except Exception:
+    # Fallback for older MoviePy layouts
+    from moviepy.video.io.VideoFileClip import VideoFileClip  # type: ignore
+    from moviepy.audio.io.AudioFileClip import AudioFileClip  # type: ignore
+    from moviepy.video.compositing.concatenate import concatenate_videoclips  # type: ignore
+    from moviepy.video.VideoClip import TextClip, ColorClip, ImageClip  # type: ignore
+    from moviepy.video.VideoClip import VideoClip as _MPVideoClip  # type: ignore
+    from moviepy.video.compositing.CompositeVideoClip import CompositeVideoClip  # type: ignore
+try:
+    from moviepy.video.tools.subtitles import SubtitlesClip  # type: ignore
+except Exception:
+    # v2: subtitles tools may be accessible from top-level import path after above import block
+    from moviepy import SubtitlesClip  # type: ignore
+try:
+    # v1 path
+    from moviepy.video.fx.resize import resize  # type: ignore
+except Exception:
+    # v2: resize effect likely imported from top-level moviepy
+    try:
+        from moviepy import resize  # type: ignore
+    except Exception:
+        resize = None  # type: ignore
+
+# ---- MoviePy v1/v2 compatibility helpers ----
+def _clip_subclip(clip, start_t: float, end_t: float):
+    """Return a subclip between start_t and end_t for MoviePy v1/v2."""
+    if hasattr(clip, "subclip"):
+        return clip.subclip(start_t, end_t)
+    if hasattr(clip, "subclipped"):
+        return clip.subclipped(start_t, end_t)
+    if hasattr(clip, "time_slice"):
+        return clip.time_slice(start_t, end_t)
+    return clip
+
+def _clip_set_duration(clip, duration: float):
+    if hasattr(clip, "set_duration"):
+        return clip.set_duration(duration)
+    if hasattr(clip, "with_duration"):
+        return clip.with_duration(duration)
+    return clip
+
+def _clip_set_position(clip, pos):
+    if hasattr(clip, "set_position"):
+        return clip.set_position(pos)
+    if hasattr(clip, "with_position"):
+        return clip.with_position(pos)
+    return clip
+
+def _clip_set_start(clip, t: float):
+    if hasattr(clip, "set_start"):
+        return clip.set_start(t)
+    if hasattr(clip, "with_start"):
+        return clip.with_start(t)
+    return clip
+
+def _clip_set_audio(clip, audio):
+    if hasattr(clip, "set_audio"):
+        return clip.set_audio(audio)
+    if hasattr(clip, "with_audio"):
+        return clip.with_audio(audio)
+    return clip
+
+def _clip_resize(clip, height: int = None, newsize=None, size_fn=None):
+    """Resize via fx(resize, ...) if available, else use method-based resize with v1/v2 compatibility."""
+    # Prefer fx(resize) if available (supports size function)
+    if resize is not None:
+        if size_fn is not None:
+            return clip.fx(resize, size_fn)
+        if newsize is not None:
+            return clip.fx(resize, newsize=newsize)
+        if height is not None:
+            return clip.fx(resize, height=height)
+    # Method-based fallbacks
+    if size_fn is not None:
+        if hasattr(clip, "resize"):
+            try:
+                return clip.resize(size_fn)
+            except Exception:
+                pass
+        if hasattr(clip, "resized"):
+            try:
+                return clip.resized(size_fn)
+            except Exception:
+                pass
+        return clip
+    if newsize is not None:
+        if hasattr(clip, "resize"):
+            try:
+                return clip.resize(newsize)
+            except Exception:
+                pass
+        if hasattr(clip, "resized"):
+            try:
+                return clip.resized(newsize)
+            except Exception:
+                pass
+    if height is not None:
+        if hasattr(clip, "resize"):
+            try:
+                return clip.resize(height=height)
+            except Exception:
+                pass
+        if hasattr(clip, "resized"):
+            try:
+                return clip.resized(height=height)
+            except Exception:
+                pass
+    return clip
+
+
+def _ff_escape_path(path: str) -> str:
+    """Escape path for ffmpeg filter arguments (Windows-safe)."""
+    p = path.replace("\\", "/")
+    # escape ':' for drive letters and any other occurrences
+    p = p.replace(":", r"\:")
+    return p
+
+
+def _clip_set_mask(clip, mask_clip):
+    """Attach mask to clip across MoviePy v1/v2 APIs."""
+    if hasattr(clip, "set_mask"):
+        return clip.set_mask(mask_clip)
+    if hasattr(clip, "with_mask"):
+        return clip.with_mask(mask_clip)
+    # Last resort: assign attribute directly
+    try:
+        clip.mask = mask_clip
+    except Exception:
+        pass
+    return clip
 
 
 # Configure ImageMagick (same path as in scripts/video_maker.py)
-change_settings({
-    "IMAGEMAGICK_BINARY": r"C:\\Program Files\\ImageMagick-6.9.13-26-portable-Q16-x64\\convert.exe"
-})
+_IM_PATH = r"C:\\Program Files\\ImageMagick-6.9.13-26-portable-Q16-x64\\convert.exe"
+try:
+    if change_settings is not None:
+        change_settings({  # type: ignore[misc]
+            "IMAGEMAGICK_BINARY": _IM_PATH
+        })
+    else:
+        # Fall back to environment variable for MoviePy >=2.0
+        os.environ.setdefault("IMAGEMAGICK_BINARY", _IM_PATH)
+except Exception:
+    # As a last resort, keep env var set
+    os.environ.setdefault("IMAGEMAGICK_BINARY", _IM_PATH)
 
 
 # Lazy Whisper model (load on first use, keep on CPU to avoid GPU contention with TTS)
@@ -255,6 +406,20 @@ def measure_word(word: str, font_path: str, size: int, stroke: int = 0) -> Tuple
     if key not in _font_cache:
         _font_cache[key] = ImageFont.truetype(font_path, size)
     font = _font_cache[key]
+    # Special-case spaces: bbox often collapses to zero; use advance width
+    if word == " ":
+        try:
+            w = int(round(font.getlength(" ")))
+        except Exception:
+            # Fallback: measure difference between 'a a' and 'aa'
+            try:
+                w = int(round((font.getbbox("a a", stroke_width=stroke)[2]
+                                - font.getbbox("aa", stroke_width=stroke)[2])))
+            except Exception:
+                w = max(1, size // 3)
+        hb = font.getbbox("A", stroke_width=stroke)
+        h = hb[3] - hb[1] + stroke * 2
+        return max(1, w), max(1, h)
     bbox = font.getbbox(word, stroke_width=stroke)  # (x0,y0,x1,y1)
     w = bbox[2] - bbox[0] + stroke * 2
     h = bbox[3] - bbox[1] + stroke * 2
@@ -619,7 +784,7 @@ def build_video(
     a_dur = audio_clip.duration
     if max_duration_sec is not None:
         a_dur = min(a_dur, float(max_duration_sec))
-        audio_clip = audio_clip.subclip(0, a_dur)
+        audio_clip = _clip_subclip(audio_clip, 0, a_dur)
     # Дефолт: animated
     subtitle_mode = (subtitle_mode or "animated")
 
@@ -631,21 +796,30 @@ def build_video(
     from random import sample
 
     chosen = sample(vids, min(3, len(vids)))
-    clips = [VideoFileClip(os.path.join(background_dir, v)).without_audio().fx(resize, height=720) for v in chosen]
+    clips = []
+    for v in chosen:
+        c = VideoFileClip(os.path.join(background_dir, v)).without_audio()
+        clips.append(c)
     base_sum = sum(c.duration for c in clips)
     loops = int(a_dur / max(base_sum, 0.001)) + 1
-    bg = concatenate_videoclips(clips * loops).subclip(0, a_dur)
+    bg = _clip_subclip(concatenate_videoclips(clips * loops), 0, a_dur)
     # Light, low-cost uniqueness on background
     try:
-        from moviepy.video.fx.mirror_x import mirror_x as _mirror_x
-        from moviepy.video.fx.crop import crop as _crop
+        try:
+            from moviepy.video.fx.mirror_x import mirror_x as _mirror_x  # type: ignore
+        except Exception:
+            from moviepy import mirror_x as _mirror_x  # type: ignore
+        try:
+            from moviepy.video.fx.crop import crop as _crop  # type: ignore
+        except Exception:
+            from moviepy import crop as _crop  # type: ignore
         if mirror_bg:
             bg = bg.fx(_mirror_x)
         zb = max(1.0, float(zoom_bg))
         if zb > 1.0:
             tgt_w = int(1280 * zb)
             tgt_h = int(720 * zb)
-            bg = bg.fx(resize, newsize=(tgt_w, tgt_h))
+            bg = _clip_resize(bg, newsize=(tgt_w, tgt_h))
             cx, cy = tgt_w / 2, tgt_h / 2
             bg = _crop(bg, width=1280, height=720, x_center=cx, y_center=cy)
     except Exception:
@@ -695,7 +869,7 @@ def build_video(
                         if bg_a is not None and audio_clip is not None:
                             rep = int(a_dur / max(0.001, bg_a.duration)) + 1
                             from moviepy.audio.AudioClip import concatenate_audioclips as _concat_a
-                            tiled = _concat_a([bg_a] * max(1, rep)).subclip(0, a_dur)
+                            tiled = _clip_subclip(_concat_a([bg_a] * max(1, rep)), 0, a_dur)
                             bg_scaled = tiled.volumex(max(0.0, min(1.0, float(bg_audio_mix_ratio))))
                             from moviepy.audio.AudioClip import CompositeAudioClip as _CompA  # type: ignore
                             comp = _CompA([audio_clip, bg_scaled]).set_duration(a_dur)
@@ -741,22 +915,8 @@ def build_video(
         effect_opacity = 0.3
     op_str = f"{effect_opacity:.3f}"
 
-    # Optional: disable overlay effect entirely (env or info)
+    # Always enable overlay effect for final video (user request)
     disable_overlay = False
-    try:
-        env_flag = os.getenv("YT_DISABLE_OVERLAY", "").strip().lower()
-        if env_flag in ("1", "true", "yes", "y"):
-            disable_overlay = True
-    except Exception:
-        pass
-    try:
-        if project_dir is not None:
-            from ytstory.status import read_info  # type: ignore
-            meta_flag = (read_info(project_dir).get("fx_disable_overlay") or "").strip().lower()
-            if meta_flag in ("1", "true", "yes", "y"):
-                disable_overlay = True
-    except Exception:
-        pass
 
     # Subtitles
     ass_path = None
@@ -764,6 +924,11 @@ def build_video(
     if subtitle_mode == "animated":
         # Вернуть анимированные сабы (MoviePy) — используем word-level данные и SubtitlesClip
         subs_data = generate_subtitles(audio_path, model_size="small", device_preference="cuda")
+        try:
+            if not quiet:
+                print(f"[subs] packs={len(subs_data)}")
+        except Exception:
+            pass
     else:
         # Фиксируем только animated; для прочих режимов не генерируем сабы
         subs_data = []
@@ -779,16 +944,57 @@ def build_video(
             return TextClip(pack, font=font_path, fontsize=80, color="white", method="label")
 
         subtitle_text, words, w_times, seg_s, seg_e = pack
-        fs = 60
+        fs = 76
         # Use full font file path to enforce per-variant font selection
         font = font_path
         sw, stroke_c = 2, "black"
         hl_color = highlight_color
-        max_w, line_h = bg.w * 0.9, fs * 1.25
+        # Use actual background size to avoid off-screen positioning
+        try:
+            canvas_w, canvas_h = int(getattr(bg, "w", 1280) or 1280), int(getattr(bg, "h", 720) or 720)
+        except Exception:
+            canvas_w, canvas_h = 1280, 720
+        max_w, line_h = int(canvas_w * 0.90), int(fs * 1.35)
         pad_x, pad_y = 18, 12
         min_scale = 0.96
 
         space_w, _ = measure_word(" ", font_path, fs, sw)
+
+        def _make_word_clip(text_word: str):
+            # Prefer TextClip for native vector text rendering
+            try:
+                return TextClip(
+                    text_word,
+                    font=font,
+                    fontsize=fs,
+                    color="white",
+                    stroke_color=stroke_c,
+                    stroke_width=sw,
+                    method="label",
+                )
+            except Exception:
+                # Fallback: PIL rasterization
+                try:
+                    font_obj = _font_cache.get((font_path, fs, sw)) or ImageFont.truetype(font_path, fs)
+                except Exception:
+                    font_obj = ImageFont.truetype(font_path, fs)
+                    _font_cache[(font_path, fs, sw)] = font_obj
+                bbox = font_obj.getbbox(text_word, stroke_width=sw)
+                w = max(2, bbox[2] - bbox[0] + sw * 2)
+                h = max(2, bbox[3] - bbox[1] + sw * 2)
+                img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                draw = ImageDraw.Draw(img)
+                try:
+                    draw.text((sw, sw), text_word, font=font_obj, fill=(255, 255, 255, 255), stroke_width=sw, stroke_fill=(0, 0, 0, 255))
+                except Exception:
+                    draw.text((sw, sw), text_word, font=font_obj, fill=(255, 255, 255, 255))
+                arr = np.array(img)
+                if arr.shape[-1] == 4:
+                    rgb = arr[:, :, :3]
+                    alpha = arr[:, :, 3]
+                    mask = ImageClip(alpha / 255.0, is_mask=True)
+                    return _clip_set_mask(ImageClip(rgb), mask)
+                return ImageClip(arr)
         lines, cur = [], []
         for w in words:
             test = sum(measure_word(t, font_path, fs, sw)[0] for t in cur + [w]) + space_w * len(cur)
@@ -800,18 +1006,28 @@ def build_video(
         if cur:
             lines.append(cur)
 
-        txt_clips, bg_clips, y = [], [], 0
-        gidx = 0
-        for ln in lines:
-            objs = []
-            for w in ln:
-                rel_s, rel_e = w_times[gidx]
-                key = (w, font, fs, sw, stroke_c)
-                if key in text_cache:
-                    tclip = text_cache[key]
-                else:
-                    tclip = TextClip(
-                        w,
+        # compute total block height to align to bottom with margin (lines already laid out above)
+        tmp_lines, tmp_cur = [], []
+        for wtmp in words:
+            ttest = sum(measure_word(t, font_path, fs, sw)[0] for t in tmp_cur + [wtmp]) + space_w * len(tmp_cur)
+            if ttest > max_w:
+                tmp_lines.append(tmp_cur)
+                tmp_cur = [wtmp]
+            else:
+                tmp_cur.append(wtmp)
+        if tmp_cur:
+            tmp_lines.append(tmp_cur)
+        total_h = int(len(tmp_lines) * line_h)
+        start_y = max(0, int((canvas_h - total_h) / 2))
+
+        # Build word TextClips using the same renderer as width source (ImageMagick)
+        def _word_clip(text_word: str):
+            key = (font, fs, sw, text_word)
+            base = text_cache.get(key)
+            if base is None:
+                try:
+                    base = TextClip(
+                        text_word,
                         font=font,
                         fontsize=fs,
                         color="white",
@@ -819,89 +1035,366 @@ def build_video(
                         stroke_width=sw,
                         method="label",
                     )
-                    text_cache[key] = tclip
-                objs.append(dict(txt=tclip, w=tclip.w, h=tclip.h, rel_s=rel_s, rel_e=rel_e, word=w))
-                gidx += 1
+                except Exception:
+                    # As a last resort, draw via PIL (rare on systems without IM)
+                    try:
+                        font_obj = _font_cache.get((font_path, fs, sw)) or ImageFont.truetype(font_path, fs)
+                        _font_cache[(font_path, fs, sw)] = font_obj
+                    except Exception:
+                        font_obj = ImageFont.load_default()
+                    bb = font_obj.getbbox(text_word, stroke_width=sw)
+                    w = max(2, bb[2] - bb[0] + sw * 2)
+                    h = max(2, bb[3] - bb[1] + sw * 2)
+                    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+                    draw = ImageDraw.Draw(img)
+                    try:
+                        draw.text((sw, sw), text_word, font=font_obj, fill=(255, 255, 255, 255), stroke_width=sw, stroke_fill=(0, 0, 0, 255))
+                    except Exception:
+                        draw.text((sw, sw), text_word, font=font_obj, fill=(255, 255, 255, 255))
+                    arr = np.array(img)
+                    if arr.shape[-1] == 4:
+                        rgb = arr[:, :, :3]
+                        alpha = arr[:, :, 3]
+                        base = _clip_set_mask(ImageClip(rgb), ImageClip(alpha / 255.0, is_mask=True))
+                    else:
+                        base = ImageClip(arr)
+                text_cache[key] = base
+            return base
 
-            line_w = sum(o["w"] for o in objs) + space_w * (len(objs) - 1)
-            x = (max_w - line_w) / 2
+        def _space_width() -> int:
+            try:
+                aa = _word_clip("aa")
+                a_a = _word_clip("a a")
+                w = int(getattr(a_a, "w", 0) or 0) - int(getattr(aa, "w", 0) or 0)
+                return max(1, w)
+            except Exception:
+                w, _h = measure_word(" ", font_path, fs, sw)
+                return max(1, int(w))
 
-            for o in objs:
-                txt_clips.append(o["txt"].set_position((x, y)))
+        space_w_im = _space_width()
 
-                def even(n: int) -> int:
-                    return n + (n % 2)
+        # Prepare layers: rectangles per-word timed by word, and text per-word across segment
+        seg_dur = max(0.05, float(seg_e) - float(seg_s))
+        rects: list = []
+        text_layers: list = []
+        gidx2 = 0
+        y_line = start_y
+        for ln in tmp_lines:
+            # Precompute word clips with safe padding and their dimensions
+            widths: list[int] = []
+            heights: list[int] = []
+            clips_line: list = []
+            for wtxt in ln:
+                wc_base = _word_clip(wtxt)
+                ww = int(getattr(wc_base, "w", 0) or 0)
+                # Build a PIL-rendered word inside a canvas of exact IM width 'ww' with extra bottom padding
+                try:
+                    font_obj = _font_cache.get((font_path, fs, sw)) or ImageFont.truetype(font_path, fs)
+                    _font_cache[(font_path, fs, sw)] = font_obj
+                except Exception:
+                    font_obj = ImageFont.load_default()
+                bb = font_obj.getbbox(wtxt, stroke_width=sw)
+                pil_w = max(1, bb[2] - bb[0])
+                pil_h = max(1, bb[3] - bb[1])
+                pad_top_extra = 3
+                pad_bottom_extra = 12
+                img_w = max(2, ww)
+                img_h = max(2, pil_h + pad_top_extra + pad_bottom_extra)
+                img = Image.new("RGBA", (img_w, img_h), (0, 0, 0, 0))
+                draw = ImageDraw.Draw(img)
+                # Center horizontally inside 'ww', compensate bbox origin
+                gx = int((img_w - pil_w) / 2 - bb[0])
+                gy = int(pad_top_extra - bb[1])
+                try:
+                    draw.text((gx, gy), wtxt, font=font_obj, fill=(255, 255, 255, 255), stroke_width=sw, stroke_fill=(0, 0, 0, 255))
+                except Exception:
+                    draw.text((gx, gy), wtxt, font=font_obj, fill=(255, 255, 255, 255))
+                arr = np.array(img)
+                if arr.shape[-1] == 4:
+                    rgb = arr[:, :, :3]
+                    alpha = arr[:, :, 3]
+                    wc = _clip_set_mask(ImageClip(rgb), ImageClip(alpha / 255.0, is_mask=True))
+                else:
+                    wc = ImageClip(arr)
+                hh = img_h
+                widths.append(ww)
+                heights.append(hh)
+                clips_line.append(wc)
+            line_w = sum(widths) + space_w_im * max(0, len(widths) - 1)
+            x_cursor = int((canvas_w - line_w) / 2)
+            line_hh_max = max(heights) if heights else 0
+            # Use common top for the whole line to keep baseline stable across words
+            text_y_common = int(y_line + max(0, (line_h - line_hh_max) / 2) - 1)
+            # place words and rectangles
+            for idx_w, wtxt in enumerate(ln):
+                wc = clips_line[idx_w]
+                ww = widths[idx_w]
+                hh = heights[idx_w]
+                # timing for this word
+                rel_s2, rel_e2 = w_times[gidx2]
+                dur2 = max(0.05, float(rel_e2) - float(rel_s2))
+                # rectangle under the word (center anchored)
+                pad_left = 9
+                pad_right = 9
+                bw = int(ww + pad_left + pad_right)
+                bh = int(hh + 16)
+                radius2 = int(bh * 0.30)
+                img_bg2 = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
+                drb2 = ImageDraw.Draw(img_bg2)
+                r, g, b = hl_color
+                drb2.rounded_rectangle((0, 0, bw, bh), radius=radius2, fill=(r, g, b, 168))
+                arr_bg2 = np.array(img_bg2)
+                if arr_bg2.shape[-1] == 4:
+                    rgb2 = arr_bg2[:, :, :3]
+                    a2 = arr_bg2[:, :, 3]
+                    rect = _clip_set_mask(ImageClip(rgb2), ImageClip(a2 / 255.0, is_mask=True))
+                else:
+                    rect = ImageClip(arr_bg2)
+                left_x = int((x_cursor + ww / 2) - (bw / 2) - 5)
+                top_y = int(text_y_common - 8)
+                rect = _clip_set_position(rect, (left_x, top_y))
+                rect = _clip_set_start(rect, float(seg_s) + float(rel_s2))
+                rect = _clip_set_duration(rect, dur2)
+                rects.append(rect)
+                # word text layer (visible through the entire segment) at common baseline
+                txt_inst = wc
+                txt_inst = _clip_set_position(txt_inst, (x_cursor, text_y_common))
+                txt_inst = _clip_set_start(txt_inst, float(seg_s))
+                txt_inst = _clip_set_duration(txt_inst, seg_dur)
+                text_layers.append(txt_inst)
+                # advance cursor
+                x_cursor += ww + space_w_im
+                gidx2 += 1
+            y_line += line_h
+        return rects + text_layers
 
-                base_w = even(int(np.ceil((o["w"] + pad_x) / min_scale)))
-                base_h = even(int(np.ceil((o["h"] + pad_y) / min_scale)))
-                radius = int(base_h * 0.30)
-
-                mask = Image.new("L", (base_w, base_h), 0)
-                ImageDraw.Draw(mask).rounded_rectangle((0, 0, base_w, base_h), radius=radius, fill=255)
-                bg_rect = ColorClip((base_w, base_h), color=hl_color).set_mask(
-                    ImageClip(np.array(mask) / 255.0, ismask=True)
-                )
-
-                dur = o["rel_e"] - o["rel_s"]
-
-                def zoom(t, d):
-                    # Guard against zero/NaN durations to avoid NaNs in resize
-                    if d is None or not np.isfinite(d) or d <= 0:
-                        return 1.0
-                    p = t / d
-                    if not np.isfinite(p):
-                        return 1.0
-                    p = max(0.0, min(1.0, p))
-                    return min_scale + (1 - min_scale) * (p if p < 0.5 else 1 - p)
-
-                size_fn = lambda t, d=dur, bw=base_w, bh=base_h: (int(bw * zoom(t, d)), int(bh * zoom(t, d)))
-                cx, cy = x + o["w"] / 2, y + o["h"] / 2
-                bg_rect = (
-                    bg_rect.fx(resize, size_fn)
-                    .set_position(lambda t, cx=cx, cy=cy, sf=size_fn: (cx - sf(t)[0] / 2, cy - sf(t)[1] / 2))
-                    .set_start(seg_s + o["rel_s"]).set_duration(dur)
-                )
-                bg_clips.append(bg_rect)
-
-                x += o["w"] + space_w
-            y += line_h
-
-        return CompositeVideoClip(bg_clips + txt_clips, size=(int(max_w), int(y)))
+    def _create_subtitles_clip(subs_data_local, make_textclip_fn, duration_val):
+        try:
+            # Try to detect the proper keyword name for the factory
+            try:
+                sig = inspect.signature(SubtitlesClip)
+            except Exception:
+                try:
+                    sig = inspect.signature(SubtitlesClip.__init__)  # type: ignore
+                except Exception:
+                    sig = None
+            subtitles_local = None
+            if sig is not None:
+                names = set(sig.parameters.keys())
+                if "make_textclip" in names:
+                    subtitles_local = SubtitlesClip(subs_data_local, make_textclip=make_textclip_fn)
+                elif "textclip" in names:
+                    subtitles_local = SubtitlesClip(subs_data_local, textclip=make_textclip_fn)  # type: ignore
+                else:
+                    # last resort: force via kwargs, some versions still accept it
+                    subtitles_local = SubtitlesClip(subs_data_local, **{"make_textclip": make_textclip_fn})
+            else:
+                subtitles_local = SubtitlesClip(subs_data_local, make_textclip=make_textclip_fn)
+            subtitles_local = _clip_set_position(subtitles_local, ("center", "center"))
+            subtitles_local = _clip_set_duration(subtitles_local, duration_val)
+            return subtitles_local
+        except Exception:
+            # Manual fallback: compose each pack
+            layers = []
+            for pack in subs_data_local:
+                try:
+                    sc = make_textclip_fn(pack)
+                    sc = _clip_set_position(sc, ("center", "center"))
+                    layers.append(sc)
+                except Exception:
+                    pass
+            comp = CompositeVideoClip(layers) if layers else None
+            if comp is not None:
+                comp = _clip_set_duration(comp, duration_val)
+            return comp
 
     if subtitle_mode == "animated":
-        subtitles = (
-            SubtitlesClip(subs_data, factory)
-            .set_position(("center", "center"))
-            .set_duration(a_dur)
-        )
-        final = CompositeVideoClip([bg.set_audio(audio_clip), subtitles]).set_duration(a_dur)
+        # Always build layers manually to avoid timing double-shifts
+        subtitle_layers = []
+        fallback_layers = 0
+        for pack in subs_data:
+            try:
+                # subs_data items are ((start,end), data_pack)
+                data_pack = pack[1] if isinstance(pack, (list, tuple)) and len(pack) == 2 else pack
+                sc = factory(data_pack)
+                # factory may return a single clip or a list of clips (text + rects)
+                if isinstance(sc, list):
+                    subtitle_layers.extend(sc)
+                else:
+                    sc = _clip_set_position(sc, ("center", "center"))
+                    subtitle_layers.append(sc)
+            except Exception as e:
+                # Fallback: render whole group line via PIL (robust across MoviePy versions)
+                try:
+                    subtitle_text, _words, _rel_t, seg_s, seg_e = data_pack if isinstance(data_pack, (list, tuple)) else (str(data_pack), [], [], 0.0, 0.0)
+                    fs2 = 60
+                    try:
+                        font_obj2 = ImageFont.truetype(font_path, fs2)
+                    except Exception:
+                        font_obj2 = ImageFont.load_default()
+                    # Measure text block
+                    lines2 = [str(subtitle_text)]
+                    w2, h2 = 0, 0
+                    for ln2 in lines2:
+                        bbox2 = font_obj2.getbbox(ln2)
+                        w2 = max(w2, bbox2[2] - bbox2[0])
+                        h2 += (bbox2[3] - bbox2[1]) + 10
+                    w2 = max(4, int(w2 + 24))
+                    h2 = max(4, int(h2 + 24))
+                    img2 = Image.new("RGBA", (w2, h2), (0, 0, 0, 0))
+                    dr2 = ImageDraw.Draw(img2)
+                    y2 = 12
+                    for ln2 in lines2:
+                        try:
+                            dr2.text((12, y2), ln2, font=font_obj2, fill=(255, 255, 255, 255), stroke_width=2, stroke_fill=(0, 0, 0, 255))
+                        except Exception:
+                            dr2.text((12, y2), ln2, font=font_obj2, fill=(255, 255, 255, 255))
+                        y2 += font_obj2.size + 10
+                    arr2 = np.array(img2)
+                    dur_local = max(0.05, float(seg_e) - float(seg_s))
+                    if arr2.shape[-1] == 4:
+                        rgb2 = arr2[:, :, :3]
+                        a2 = arr2[:, :, 3].astype("float32") / 255.0
+                        h2_l, w2_l = a2.shape
+                        # Base white text fully visible
+                        base_mask = ImageClip(a2, is_mask=True)
+                        base_white = _clip_set_mask(ImageClip(rgb2), base_mask)
+                        # Karaoke colored overlay mask (left->right over per-word timings)
+                        words_list = list(_words) if _words else []
+                        times_list = list(_rel_t) if _rel_t else []
+                        # approximate widths for timing->pixels mapping
+                        total_w = 0
+                        widths = []
+                        for wtxt in words_list:
+                            bb = font_obj2.getbbox(wtxt)
+                            ww = max(1, (bb[2] - bb[0]) + (pad // 2))
+                            widths.append(ww)
+                            total_w += ww
+                        scale = (w2_l / float(total_w)) if total_w > 0 else 1.0
+                        widths_scaled = [int(round(w * scale)) for w in widths]
+                        def _mask_frame(t):
+                            tl = max(0.0, min(dur_local, t))
+                            reveal = 0
+                            if words_list and times_list and len(times_list) == len(words_list):
+                                acc = 0
+                                for (wi, (ws, we)) in enumerate(times_list):
+                                    ws0 = max(0.0, float(ws))
+                                    we0 = max(ws0, float(we))
+                                    seg_len = max(1e-6, we0 - ws0)
+                                    if tl >= we0:
+                                        acc += widths_scaled[wi]
+                                    elif tl <= ws0:
+                                        break
+                                    else:
+                                        frac = (tl - ws0) / seg_len
+                                        acc += int(round(widths_scaled[wi] * max(0.0, min(1.0, frac))))
+                                        break
+                                reveal = max(0, min(w2_l, acc))
+                            else:
+                                reveal = int(round(w2_l * (tl / dur_local)))
+                            m = np.zeros((h2_l, w2_l), dtype="float32")
+                            if reveal > 0:
+                                m[:, :reveal] = 1.0
+                            # modulate by original alpha to follow glyphs
+                            return (m * a2).astype("float32")
+                        try:
+                            MaskClipClass = _MPVideoClip.VideoClip  # type: ignore[attr-defined]
+                        except Exception:
+                            MaskClipClass = _MPVideoClip  # type: ignore
+                        dyn_mask = MaskClipClass(make_frame=_mask_frame, ismask=True)
+                        dyn_mask = _clip_set_duration(dyn_mask, dur_local)
+                        # Colored overlay (highlight color)
+                        r_h, g_h, b_h = highlight_color
+                        color_img = np.zeros_like(rgb2)
+                        color_img[:, :, 0] = r_h
+                        color_img[:, :, 1] = g_h
+                        color_img[:, :, 2] = b_h
+                        colored = _clip_set_mask(ImageClip(color_img), dyn_mask)
+                        # Position and timing
+                        base_white = _clip_set_position(base_white, ("center", "center"))
+                        base_white = _clip_set_start(base_white, float(seg_s))
+                        base_white = _clip_set_duration(base_white, dur_local)
+                        colored = _clip_set_position(colored, ("center", "center"))
+                        colored = _clip_set_start(colored, float(seg_s))
+                        colored = _clip_set_duration(colored, dur_local)
+                        sc = CompositeVideoClip([base_white, colored])
+                    else:
+                        sc = ImageClip(arr2)
+                        sc = _clip_set_start(sc, float(seg_s))
+                        sc = _clip_set_duration(sc, dur_local)
+                    # place near bottom with margin similar to main factory
+                    try:
+                        sc = _clip_set_position(sc, ("center", max(0, 720 - 64 - int(h2_l if 'h2_l' in locals() else h2))))
+                    except Exception:
+                        sc = _clip_set_position(sc, ("center", "center"))
+                    subtitle_layers.append(sc)
+                    fallback_layers += 1
+                except Exception:
+                    if not quiet:
+                        try:
+                            print(f"[subs] factory error: {type(e).__name__}: {e}")
+                        except Exception:
+                            pass
+                    continue
+        try:
+            if not quiet:
+                print(f"[subs] layers={len(subtitle_layers)} (fallback={fallback_layers})")
+        except Exception:
+            pass
+        if len(subtitle_layers) > 0:
+            final = CompositeVideoClip([_clip_set_audio(bg, audio_clip)] + subtitle_layers)
+            final = _clip_set_duration(final, a_dur)
+        else:
+            # No subtitle layers created → рендер без субтитров (никакого ASS)
+            if not quiet:
+                try:
+                    print("[subs] no layers; proceeding without subtitles")
+                except Exception:
+                    pass
+            final = CompositeVideoClip([_clip_set_audio(bg, audio_clip)])
     else:
         # no subtitles; effect later via ffmpeg
-        final = CompositeVideoClip([bg.set_audio(audio_clip)])
+        final = CompositeVideoClip([_clip_set_audio(bg, audio_clip)])
     # Ensure exact 720p with even width (1280x720) when using MoviePy path
     base_path = None
     if final is not None:
-        final = final.fx(resize, newsize=(1280, 720)).set_duration(a_dur)
+        # keep native size; scaling to 720p happens later in ffmpeg overlay for speed
+        final = _clip_set_duration(final, a_dur)
         # Write base video (with audio and animated subs if any) to a temp file for later effect overlay
         base_path = os.path.join(project_dir or os.path.dirname(output_path), "base_no_effect.mp4")
         try:
             # Lightweight progress output
             if not quiet:
                 print("Writing base video …")
-            final.write_videofile(
-                base_path,
-                fps=30,
-                codec="h264_nvenc",
-                audio=True,
-                audio_codec="aac",
-                preset="p1",
-                ffmpeg_params=["-cq", "23", "-bf", "0", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
-                threads=os.cpu_count() or 4,
-                temp_audiofile=os.path.join(project_dir or os.path.dirname(output_path), "_temp_audio.m4a"),
-                remove_temp=True,
-                verbose=False,
-                logger="bar",
-            )
+            try:
+                final.write_videofile(
+                    base_path,
+                    fps=30,
+                    codec="h264_nvenc",
+                    audio=True,
+                    audio_codec="aac",
+                    preset="p1",
+                    ffmpeg_params=["-cq", "23", "-bf", "0", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+                    threads=os.cpu_count() or 4,
+                    temp_audiofile=os.path.join(project_dir or os.path.dirname(output_path), "_temp_audio.m4a"),
+                    remove_temp=True,
+                    verbose=False,
+                    logger="bar",
+                )
+            except TypeError:
+                # MoviePy v2: no 'verbose' kw (and possibly no 'logger')
+                final.write_videofile(
+                    base_path,
+                    fps=30,
+                    codec="h264_nvenc",
+                    audio=True,
+                    audio_codec="aac",
+                    preset="p1",
+                    ffmpeg_params=["-cq", "23", "-bf", "0", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+                    threads=os.cpu_count() or 4,
+                    temp_audiofile=os.path.join(project_dir or os.path.dirname(output_path), "_temp_audio.m4a"),
+                    remove_temp=True,
+                )
         finally:
             try:
                 final.close()
@@ -939,10 +1432,11 @@ def build_video(
     ze = max(1.0, float(zoom_eff))
     zwe_w, zwe_h = int(1280 * ze), int(720 * ze)
     base_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=1280:720:interp_algo=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720,hwdownload,format=nv12"
-    eff_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=%d:%d:interp_algo=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720" % (zwe_w, zwe_h)
+    eff_ops_gpu = "format=nv12,hwupload_cuda,scale_cuda=%d:%d:interp_algo=bilinear:force_original_aspect_ratio=increase,setsar=1,crop=1280:720" % (zwe_w, zwe_h)
     if mirror_eff:
         eff_ops_gpu = "hflip," + eff_ops_gpu
-    eff_ops_gpu += ",hwdownload,format=nv12,lutyuv=y='if(lt(val,50),0,val)'"
+    # remove heavy lutyuv and keep simple path for speed
+    eff_ops_gpu += ",hwdownload,format=nv12"
     # Subtle contrast/brightness for two-pass path as well
     contrast_factor2 = 1.0
     try:
@@ -959,22 +1453,25 @@ def build_video(
     except Exception:
         contrast_factor2 = 1.0
     bright_comp2 = 0.00 if abs(contrast_factor2 - 1.0) < 1e-3 else (0.004 * (1.0 - 1.0/contrast_factor2))
-    eq_chain2 = f"eq=saturation=1.02:contrast={contrast_factor2:.4f}:brightness={bright_comp2:.4f}"
+    # keep chain simple for speed; minimal color ops
+    eq_chain2 = f"null"
+    gpu_chain_end = "format=yuv420p"
     gpu_filter_complex = (
         f"[1:v]{base_ops_gpu}[base];"
         f"[0:v]{eff_ops_gpu}[eff];"
         f"[base]format=yuv444p[ba4];[eff]format=yuv444p[ef4];"
-        f"[ba4][ef4]blend=c0_expr='(1-{op_str})*A+{op_str}*if(gt(B,A),B,A)':c1_expr='A':c2_expr='A':shortest=1,format=yuv420p,fade=t=in:st=0:d=2[v]"
+        f"[ba4][ef4]blend=c0_expr='(1-{op_str})*A+{op_str}*if(gt(B,A),B,A)':c1_expr='A':c2_expr='A':shortest=1,{gpu_chain_end}[v]"
     )
-    base_ops_cpu = "scale=1280:720:flags=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720,format=yuv420p"
-    eff_ops_cpu = "scale=%d:%d:flags=lanczos:force_original_aspect_ratio=increase,setsar=1,crop=1280:720,format=yuv420p,lutyuv=y='if(lt(val,50),0,val)'" % (zwe_w, zwe_h)
+    base_ops_cpu = "scale=1280:720:flags=fast_bilinear:force_original_aspect_ratio=increase,setsar=1,crop=1280:720,format=yuv420p"
+    eff_ops_cpu = "scale=%d:%d:flags=fast_bilinear:force_original_aspect_ratio=increase,setsar=1,crop=1280:720,format=yuv420p" % (zwe_w, zwe_h)
     if mirror_eff:
         eff_ops_cpu = "hflip," + eff_ops_cpu
+    cpu_chain_end = "format=yuv420p,fade=t=in:st=0:d=2"
     cpu_filter_complex = (
         f"[1:v]{base_ops_cpu}[base];"
         f"[0:v]{eff_ops_cpu}[eff];"
         f"[base]format=yuv444p[ba4c];[eff]format=yuv444p[ef4c];"
-        f"[ba4c][ef4c]blend=c0_expr='(1-{op_str})*A+{op_str}*if(gt(B,A),B,A)':c1_expr='A':c2_expr='A':shortest=1,format=yuv420p,fade=t=in:st=0:d=2[v]"
+        f"[ba4c][ef4c]blend=c0_expr='(1-{op_str})*A+{op_str}*if(gt(B,A),B,A)':c1_expr='A':c2_expr='A':shortest=1,{cpu_chain_end}[v]"
     )
 
     def _run_ffmpeg(vcodec_name: str, preset_name: str, rate_switch: str, rate_value: str, use_gpu_filters: bool) -> None:
@@ -1015,7 +1512,7 @@ def build_video(
                 "-filter_complex", flt2,
                 "-map", "[v]", "-map", "[aout]",
                 "-c:v", vcodec_name, "-preset", preset_name, rate_switch, rate_value,
-                "-rc-lookahead", "20", "-spatial_aq", "1", "-temporal_aq", "1", "-aq-strength", "8",
+                "-rc-lookahead", "10", "-spatial_aq", "0", "-temporal_aq", "0", "-aq-strength", "4",
                 "-pix_fmt", "yuv420p",
                 "-c:a", "aac",
                 "-movflags", "+faststart",
@@ -1029,7 +1526,7 @@ def build_video(
                 "-filter_complex", flt,
                 "-map", "[v]", "-map", "1:a?",
                 "-c:v", vcodec_name, "-preset", preset_name, rate_switch, rate_value,
-                "-rc-lookahead", "20", "-spatial_aq", "1", "-temporal_aq", "1", "-aq-strength", "8",
+                "-rc-lookahead", "10", "-spatial_aq", "0", "-temporal_aq", "0", "-aq-strength", "4",
                 "-pix_fmt", "yuv420p",
                 "-c:a", "aac",
                 "-movflags", "+faststart",

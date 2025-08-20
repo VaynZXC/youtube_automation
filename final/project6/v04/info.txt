@@ -1,0 +1,19 @@
+background: assets\videos\walking\5_4
+effect: assets\effects\vintage7.mp4
+font: assets\fonts\Audex.ttf
+effect_color: #BB2EA5
+fx_mirror_bg: false
+fx_mirror_eff: false
+fx_zoom_bg: 1.041
+fx_zoom_eff: 1.023
+fx_effect_opacity: 0.786
+fx_contrast: 0.991
+channel: ThreadVault
+video_title: [[H]]THE TRUTH WILL CHANGE EVERYTHING[/H]
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Real-life dilemmas revealed, anonymized and narrated for your insight. Daily new uploads with crisp chapters, no extraneous content. Names altered, opinions offered for entertainment purposes only. Don't take them as guidance. The truth will shock you. #storytime #confessions #personalstruggles
+video_tags: the truth about relationships, marriage secrets revealed, dating mistakes to avoid, trust issues in relationships, navigating attachment styles, setting healthy boundaries, effective communication tips, overcoming couple problems, family dynamics and love, learning from breakup stories
+render: processing
+intro: present
+intro_lang: en
+intro_seconds: 15.39

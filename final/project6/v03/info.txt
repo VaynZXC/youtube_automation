@@ -1,0 +1,19 @@
+background: assets\videos\walking\4_1
+effect: assets\effects\vintage5.mp4
+font: assets\fonts\Lorenzo_Sans.ttf
+effect_color: #1373AC
+fx_mirror_bg: true
+fx_mirror_eff: true
+fx_zoom_bg: 1.05
+fx_zoom_eff: 1.0
+fx_effect_opacity: 0.433
+fx_contrast: 1.009
+channel: MidnightConfessionals
+video_title: [[EXPOSED] The Shocking Truth Revealed At Last
+thumbnail_scene: full-body visible man in a fitted suit and woman in an elegant dress showing tense emotions, night office with windows facing a glowing city skyline, photorealism, cinematic lighting, shallow depth of field, at least two characters visible, full-body framing, negative space on the left, an open letter on the table
+video_description: Unveiling the Unspoken: Real-life Conundrums Exposed. Daily uploads with crisp edits, clear narrative arcs, and a no-nonsense approach. Names and identifying details are altered to protect identities; opinions presented are for entertainment purposes only, not advice. Join us as we confront the tough questions that keep us up at night, #storytelling #confessionsunleashed
+video_tags: Relationship secrets revealed, marriage conflicts, dating dealbreakers, trust shattered, emotional baggage, attachment styles exposed, toxic relationships, setting healthy boundaries, effective communication techniques, navigating relationship drama, avoiding red flags in love
+render: complete
+intro: present
+intro_lang: en
+intro_seconds: 11.02

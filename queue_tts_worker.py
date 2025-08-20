@@ -26,6 +26,14 @@ def _find_project_root(start_dir: str) -> str:
 
 
 PROJECT_ROOT = _find_project_root(os.path.dirname(__file__))
+# Ensure local caches for models in project .cache even if installer wasn't run in this shell
+try:
+    _cache_dir = os.path.join(PROJECT_ROOT, ".cache")
+    os.makedirs(_cache_dir, exist_ok=True)
+    os.environ.setdefault("HF_HOME", _cache_dir)
+    os.environ.setdefault("XDG_CACHE_HOME", _cache_dir)
+except Exception:
+    pass
 SRC_ROOT = os.path.join(PROJECT_ROOT, "src")
 for p in (PROJECT_ROOT, SRC_ROOT):
     if p not in sys.path:
@@ -229,6 +237,7 @@ def main() -> int:
     args = ap.parse_args()
 
     processed = 0
+    stop_requested = False
     # Create global TTS activity lock to signal render worker to avoid GPU filters
     lock_path = os.path.join(PROJECT_ROOT, "final", "_tts_active.lock")
     try:
@@ -255,9 +264,27 @@ def main() -> int:
         print(f"Underlying error: {e}")
         return 1
 
-    while args.limit is None or processed < args.limit:
+    # Discover a default built-in speaker id (if available) for multi-speaker models
+    default_speaker: str | None = None
+    try:
+        # TTS.api exposes .speakers sometimes
+        spk = getattr(tts, "speakers", None)
+        if isinstance(spk, (list, tuple)) and spk:
+            default_speaker = str(spk[0])
+        else:
+            sm = getattr(tts, "synthesizer", None)
+            mgr = getattr(sm, "speaker_manager", None)
+            speakers = getattr(mgr, "speakers", None)
+            if isinstance(speakers, dict) and speakers:
+                default_speaker = next(iter(speakers.keys()))
+    except Exception:
+        default_speaker = None
+
+    while (args.limit is None or processed < args.limit) and (not stop_requested):
         found_any = False
         for proj in list_projects(args.base):
+            if stop_requested:
+                break
             if args.force or needs_tts(proj):
                 found_any = True
                 story_txt = os.path.join(proj, "story.txt")
@@ -310,6 +337,8 @@ def main() -> int:
                         # no suitable reference voice found -> use preset speaker matching narrator
                         voice_path = None
                         force_preset = ("male-en-5" if narrator == "male" else "female-en-5")
+                # Do not use preset speakers for XTTS v2 (not available by default)
+                force_preset = None
 
                 # single-line dynamic status (no library spam)
                 text = read_text(story_txt)
@@ -347,17 +376,30 @@ def main() -> int:
 
                 interrupted = False
                 for idx, blk in enumerate(blocks):
+                    if not blk.strip():
+                        continue
                     # silence internal prints for each chunk
                     try:
                         with contextlib.redirect_stdout(io.StringIO()):
                             with contextlib.redirect_stderr(io.StringIO()):
-                                # if no voice found but narrator known, use XTTS built-in speaker presets as a fallback
-                                preset_speaker = force_preset
-                                if not preset_speaker and not voice_path and narrator in ("male", "female"):
-                                    preset_speaker = ("male-en-5" if narrator == "male" else "female-en-5")
-                                a, sr = synth_tts(tts, blk, voice_path, args.lang, args.silence_ms, preset_speaker)
+                                # Prefer reference voice; otherwise fall back to the first available built-in speaker id
+                                fallback_spk = None if voice_path else default_speaker
+                                a, sr = synth_tts(tts, blk, voice_path, args.lang, args.silence_ms, fallback_spk)
+                        # if near-silent chunk, retry with preset speaker (robust fallback)
+                        try:
+                            import numpy as _np
+                            amp = float(_np.max(_np.abs(a))) if getattr(a, "__len__", None) and len(a) else 0.0
+                            too_quiet = amp < 1e-4
+                        except Exception:
+                            too_quiet = False
+                        if too_quiet:
+                            with contextlib.redirect_stdout(io.StringIO()):
+                                with contextlib.redirect_stderr(io.StringIO()):
+                                    # Retry without reference but with default speaker id if available
+                                    a, sr = synth_tts(tts, blk, None, args.lang, args.silence_ms, default_speaker)
                     except KeyboardInterrupt:
                         interrupted = True
+                        stop_requested = True
                         break
                     audio_total.append(a)
                     sr_last = sr
@@ -422,7 +464,7 @@ def main() -> int:
                     pass
                 print(f"[tts-worker] done: {audio_out}")
                 processed += 1
-                if args.limit is not None and processed >= args.limit:
+                if (args.limit is not None and processed >= args.limit) or stop_requested:
                     break
         if not found_any:
             time.sleep(args.poll)

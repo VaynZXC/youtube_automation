@@ -30,6 +30,7 @@ def main():
     cache_dir = os.path.join(repo_root, ".cache")
     os.makedirs(cache_dir, exist_ok=True)
     os.environ.setdefault("HF_HOME", cache_dir)
+    os.environ.setdefault("XDG_CACHE_HOME", cache_dir)
 
     if args.tts:
         prefetch_tts()

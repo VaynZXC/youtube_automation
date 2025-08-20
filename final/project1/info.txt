@@ -2,7 +2,7 @@ Created: 2025-08-18 08:48:27
 Topic: A life-changing secret revealed after years
 Target words: 1000
 story: complete
-tts: complete
+tts: processing
 render: pending
 narrator: female
 video_title: ITTING THE SECRET THAT CHANGED EVERYTHING

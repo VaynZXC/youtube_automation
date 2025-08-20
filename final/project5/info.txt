@@ -2,7 +2,7 @@ Created: 2025-08-18 08:52:25
 Topic: A life-changing secret revealed after years
 Target words: 1000
 story: complete
-tts: complete
+tts: pending
 render: pending
 narrator: male
 video_title: THE TRUTH IS FINALLY REVEALED

@@ -263,8 +263,11 @@ Ensure-Ollama
 $cacheDir = Join-Path $RepoRoot ".cache"
 New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null
 [Environment]::SetEnvironmentVariable("HF_HOME", $cacheDir, "User")
+[Environment]::SetEnvironmentVariable("XDG_CACHE_HOME", $cacheDir, "User")
 $env:HF_HOME = $cacheDir
+$env:XDG_CACHE_HOME = $cacheDir
 Write-Info ('HF_HOME -> {0}' -f $cacheDir)
+Write-Info ('XDG_CACHE_HOME -> {0}' -f $cacheDir)
 
 # 3) Python env: используем myenv если есть, иначе создаём .venv
 $python = Join-Path $RepoRoot "myenv\Scripts\python.exe"
@@ -316,12 +319,13 @@ if (-not (Test-Path $python)) {
         Write-Err ("Virtualenv python still not found: {0}" -f $python)
         throw 'venv-missing'
     }
-    # Upgrade pip (with progress)
-    $res = Start-ProcWithProgress -File $python -Args @('-m','pip','install','-U','pip') -Activity 'Upgrading pip'
+    # Upgrade pip (show live output from pip)
+    Write-Info 'Upgrading pip…'
+    & $python -m pip install -U pip
     if (Test-Path 'requirements.txt') {
-        # Install requirements with progress indicator
-        Write-Info 'Installing requirements (this can take 10–40 minutes on first run)…'
-        $res = Start-ProcWithProgress -File $python -Args @('-m','pip','install','-r','requirements.txt') -Activity 'pip install -r requirements.txt' -Status 'downloading/building'
+        # Pin known-good versions for XTTS compatibility
+        Write-Info 'Installing requirements (pinned for XTTS)…'
+        & $python -m pip install -r requirements.txt -v --progress-bar=on
     }
     Ensure-PipCore -pythonExe $python
 } else {
@@ -329,11 +333,22 @@ if (-not (Test-Path $python)) {
     Ensure-PipCore -pythonExe $python
 }
 
-# 4) Prefetch моделей (XTTS v2 + Whisper small)
+# 4) Prefetch моделей (XTTS v2 + Whisper small) — только если их ещё нет в кэше
 if (-not $NoPrefetch) {
     try {
-        Write-Info 'Prefetch models (may take 1-3 GB and some time)'
-        $res = Start-ProcWithProgress -File $python -Args @('scripts/prefetch_models.py','--tts','--whisper') -Activity 'Prefetching models' -Status 'downloading'
+        $xttsPaths = @(
+            (Join-Path $cacheDir 'hub\models--coqui-ai--XTTS-v2'),
+            (Join-Path $cacheDir 'huggingface\hub\models--coqui-ai--XTTS-v2')
+        )
+        $hasXTTS = $false
+        foreach ($p in $xttsPaths) { if (Test-Path $p) { $hasXTTS = $true; break } }
+        $hasWhisper = Test-Path (Join-Path $cacheDir 'whisper\small.pt')
+        if ($hasXTTS -and $hasWhisper) {
+            Write-Info 'Models already present - skipping prefetch'
+        } else {
+            Write-Info 'Prefetch models (may take 1-3 GB and some time)'
+            $res = Start-ProcWithProgress -File $python -Args @('scripts/prefetch_models.py','--tts','--whisper') -Activity 'Prefetching models' -Status 'downloading'
+        }
     } catch {
         Write-Warn ('Prefetch failed: {0}' -f $_)
     }
@@ -364,7 +379,7 @@ if ($ollama) {
 
 Write-Host ''
 Write-Info 'Done. Quick test:' 
-Write-Host '    myenv\Scripts\python.exe scripts\pipeline_cli.py --test'
+Write-Host "    myenv\Scripts\python.exe scripts\pipeline_cli.py --test"
 Write-Host ""
 
 
